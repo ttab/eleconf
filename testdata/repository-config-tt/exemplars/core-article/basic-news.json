@@ -1,0 +1,163 @@
+{
+  "uuid": "44623a65-7daf-59cf-bf7e-2fe97842b9eb",
+  "type": "core/article",
+  "uri": "core://article/basic-news",
+  "title": "champ-inter",
+  "content": [
+    {
+      "id": "NzUsMjQ2LDIwOCwxNTE",
+      "type": "core/text",
+      "role": "heading-1",
+      "data": {
+        "text": "Pånyttfödd stjärna vill skjuta Inter till final"
+      }
+    },
+    {
+      "id": "MTQ1LDE5OSwyMzMsMjE3",
+      "type": "tt/visual",
+      "data": {
+        "caption": "Inters Romelu Lukaku firar ett av sina två mål i helgens ligamatch (4–2) mot Sassuolo."
+      },
+      "meta": [
+        {
+          "type": "core/softcrop",
+          "data": {
+            "focus": "0.7 0.2",
+            "crop": "0.1 0.0 0.8 1.0"
+          }
+        }
+      ],
+      "links": [
+        {
+          "uri": "http://tt.se/media/image/sdlAh_UuIyXsC0",
+          "url": "https://tt.se/media/image/sdlAh_UuIyXsC0_NormalPreview.jpg",
+          "type": "tt/picture",
+          "data": {
+            "credit": "Spada/AP/TT",
+            "height": "683",
+            "hiresScale": "2.9052734375",
+            "width": "1024"
+          },
+          "rel": "self"
+        }
+      ]
+    },
+    {
+      "id": "MTQ1LDE5OSwyMzMsMjE3",
+      "type": "core/image",
+      "data": {
+        "html_caption": "Inters Romelu Lukaku firar ett av sina två mål i helgens ligamatch (4–2) mot Sassuolo.",
+        "credit": "Spada/AP/TT",
+        "height": "683",
+        "width": "1024"
+      },
+      "meta": [
+        {
+          "type": "core/softcrop",
+          "data": {
+            "focus": "0.7 0.2",
+            "crop": "0.1 0.0 0.8 1.0"
+          }
+        }
+      ],
+      "links": [
+        {
+          "rel": "image",
+          "uri": "http://tt.se/media/image/sdlAh_UuIyXsC0",
+          "url": "https://tt.se/media/image/sdlAh_UuIyXsC0_NormalPreview.jpg",
+          "type": "tt/picture"
+        }
+      ]
+    },
+    {
+      "id": "pagedateline-5b8149a71b05cef3c73af71ca95c555d",
+      "type": "core/text",
+      "role": "vignette",
+      "data": {
+        "text": "Fotboll"
+      }
+    },
+    {
+      "id": "preamble-a516335827925ef7573589968e87e6ed",
+      "type": "core/text",
+      "role": "preamble",
+      "data": {
+        "text": "Skador och ett VM-fiasko såg länge ut att prägla Romelu Lukakus säsong."
+      }
+    },
+    {
+      "id": "preamble-606c08bdfc665b45ae1a771ec3c94164",
+      "type": "core/text",
+      "role": "preamble",
+      "data": {
+        "text": "Men den belgiske anfallsstjärnan har återuppstått."
+      }
+    },
+    {
+      "id": "preamble-a3775318ca3d05815028f9fcdc432c41",
+      "type": "core/text",
+      "role": "preamble",
+      "data": {
+        "text": "Nu vill han skjuta sitt Inter till Champions League-final."
+      }
+    },
+    {
+      "id": "MjEwLDQyLDI3LDgy",
+      "type": "core/text",
+      "data": {
+        "text": "Det var nog inte många som trodde på en framgångsrik Champions League-säsong för Inter, eller ens avancemang till slutspel, efter den första matchen i september. 0–2 hemma mot Bayern München var precis den start man inte önskade i grupp C, som också innehöll ett stjärnspäckat Barcelona."
+      }
+    },
+    {
+      "id": "NTcsMTkwLDE1OCwxMTA",
+      "type": "core/text",
+      "role": "heading-2",
+      "data": {
+        "text": "Lukaku i målform"
+      }
+    }
+  ],
+  "meta": [
+    {
+      "type": "core/newsvalue",
+      "value": "3",
+      "data": {
+        "duration": "86400"
+      }
+    },
+    {
+      "type": "tt/slugline",
+      "value": "champ-inter"
+    }
+  ],
+  "links": [
+    {
+      "uuid": "9187712c-a795-4cdc-bd4e-560e4f93dc4e",
+      "type": "core/author",
+      "title": "Lasse Mannheimer/TT",
+      "data": {
+        "email": "the-email-address@tt.se",
+        "shortDescription": "lma"
+      },
+      "rel": "author"
+    },
+    {
+      "uuid": "e42bcd66-9823-4895-9966-af50056ea933",
+      "type": "core/assignment",
+      "rel": "assignment"
+    },
+    {
+      "uuid": "0730efa9-43f2-468d-979a-aaffc74d7582",
+      "type": "core/section",
+      "title": "Sport",
+      "rel": "section"
+    },
+    {
+      "uri": "tt://content-source/tt",
+      "type": "core/content-source",
+      "rel": "source",
+      "title": "TT"
+    }
+  ],
+  "language": "sv"
+}

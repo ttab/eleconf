@@ -1,0 +1,82 @@
+{
+  "updated": "2026-11-25T09:51:01.175156127+01:00",
+  "schemas": {
+    "no.ntb.mediamanager": {
+      "name": "no.ntb.mediamanager",
+      "version": "v1.7.0",
+      "hash": "fba6fcbd901b2bd85c7a74f73c0f015ed03041ce48209292a9cb7e81541e10d1"
+    },
+    "se.ecms": {
+      "name": "se.ecms",
+      "version": "v1.7.0",
+      "hash": "18dbde4a4865a31570977f6166ef4b2cdba8dcfab21928d2d95843df2d831903"
+    },
+    "se.ecms.comments": {
+      "name": "se.ecms.comments",
+      "version": "v1.7.0",
+      "hash": "6ece9b5da144bbe6b9846d63904c20fbfa364eeb6492ae1f181b1897186f8421"
+    },
+    "se.ecms.corkboard": {
+      "name": "se.ecms.corkboard",
+      "version": "v1.7.0",
+      "hash": "d66f8b4cdd979a6963651347af70bb5a63328d6740551bc834ebdda67dd73099"
+    },
+    "se.ecms.genai": {
+      "name": "se.ecms.genai",
+      "version": "v1.7.0",
+      "hash": "8f1f456821cf332fe146cf3310bc06cc47d41c1e339b3dff354a9ba59f2f3a37"
+    },
+    "se.ecms.metadoc": {
+      "name": "se.ecms.metadoc",
+      "version": "v1.7.0",
+      "hash": "35fcb32e86d15ef7fbdddb051abf2fe3eba30bec365ce721010f47f2efbd1101"
+    },
+    "se.ecms.planning": {
+      "name": "se.ecms.planning",
+      "version": "v1.7.0",
+      "hash": "e8d16b2cc4ebb6845ea485a76ce7cbef9e1e122dc9776a3146a35e8c312a4295"
+    },
+    "se.ecms.quotes": {
+      "name": "se.ecms.quotes",
+      "version": "v1.7.0",
+      "hash": "2b4f81f9debc313c14a466333fec3b7c39ab66b544f69a3d611270c76f7989e1"
+    },
+    "se.ecms.timeless": {
+      "name": "se.ecms.timeless",
+      "version": "v1.7.0",
+      "hash": "f4ee3bd1bcae69f88a368befa9c4cfe055a4deafa2b5929338acba1f333f8767"
+    },
+    "se.tt": {
+      "name": "se.tt",
+      "version": "v1.7.0",
+      "hash": "0eb0210dd9d06057656b7ae9d06ef2cee516d7c283b71ff5613ce08e4fe7e6cd"
+    },
+    "se.tt.eidos": {
+      "name": "se.tt.eidos",
+      "version": "v1.7.0",
+      "hash": "63008f8142ff7c1037b2df1c92db12181f8574dc17c591aec97a0eec1b7a0761"
+    },
+    "se.tt.planning": {
+      "name": "se.tt.planning",
+      "version": "v1.7.0",
+      "hash": "a309672835b0b18ca9d9056807e2c919b83c4a3c0c1228029d2b29ecf01d12ba"
+    },
+    "se.tt.print": {
+      "name": "se.tt.print",
+      "version": "v1.7.0",
+      "hash": "9b77ae7926b0e62dd2c155ff890a7d6c43e6e7c03506efce697f9b121616a02e"
+    },
+    "se.tt.wires": {
+      "name": "se.tt.wires",
+      "version": "v1.7.0",
+      "hash": "b2b2291fd17295ca5b4a8fbae1799fe6ef9ee0a8ca8f3b1212ed4f4cfd64ab44"
+    }
+  },
+  "exemplars": [
+    {
+      "doc_type": "core/article",
+      "name": "core://article/basic-news",
+      "hash": "sha256:eeab0d4871267c79aa74df91f9ce2ca11ce1cfca6fa08ed9112171b430c4ba96"
+    }
+  ]
+}
