@@ -53,6 +53,10 @@
 // AddressedSchemaSources fetches the address a schema set names, which a
 // pusher chooses, and is only for an operator's own machine.
 //
+// A plan that fails over the lockfile wraps ErrLockMismatch, and one whose
+// tree does not make an environment's content ErrInvalidEnvironment, so
+// that a caller can say why with errors.Is.
+//
 // Planner.Plan answers a Plan: the repository's changes, and for each
 // environment an EnvironmentPlan with its EnvironmentChange (nil when
 // nothing changes) and validation's answer. Validation is asked with the

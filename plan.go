@@ -87,7 +87,7 @@ type Plan struct {
 // installation (see Plan.NotHeld).
 func (p *Planner) Plan(ctx context.Context, tree *Tree) (*Plan, error) {
 	if tree.Lockfile == nil {
-		return nil, errors.New("missing lock file, run eleconf update")
+		return nil, errMissingLockfile()
 	}
 
 	schemas, err := tree.LoadSchemas(ctx, p.schemas)

@@ -27,6 +27,12 @@ Changes:
   Planning is deterministic, where it followed map order before.
 - Schemas load through a `SchemaSetSource` the caller supplies;
   `AddressedSchemaSources` keeps `url_template` and `repository` working.
+- Every refusal over the lockfile (a missing lockfile, a schema or
+  exemplar without an entry, another version or hash) wraps
+  `ErrLockMismatch`, and a plan whose tree does not make an environment's
+  content wraps `ErrInvalidEnvironment`, so that a caller can name why a
+  plan failed with `errors.Is`. The messages are unchanged but for the
+  latter's prefix.
 - Unregistering an unused meta type names the meta type.
 - Dependency upgrades: elephant-api to v0.32.0, elephantine to v0.32.0.
 

@@ -85,7 +85,7 @@ func LoadSchemas(
 	init bool,
 ) ([]LoadedSchema, error) {
 	if lockfile == nil && !init {
-		return nil, errors.New("missing lock file, run eleconf update")
+		return nil, errMissingLockfile()
 	}
 
 	var list []LoadedSchema

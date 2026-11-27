@@ -2,10 +2,36 @@ package eleconf
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"time"
 )
+
+// ErrLockMismatch is the cause of every refusal over the lockfile: a
+// missing lockfile, a schema or exemplar it has no entry for, or one whose
+// version or hash differs from its entry. errors.Is finds it; the message
+// is the refusal's own.
+var ErrLockMismatch = errors.New("the lockfile does not match")
+
+// lockError is a refusal over the lockfile, whose message is its own and
+// whose cause is ErrLockMismatch.
+type lockError struct {
+	msg string
+}
+
+func (e *lockError) Error() string { return e.msg }
+
+func (e *lockError) Is(target error) bool { return target == ErrLockMismatch }
+
+func lockMismatch(format string, a ...any) error {
+	return &lockError{msg: fmt.Sprintf(format, a...)}
+}
+
+// errMissingLockfile is the refusal of a tree without schema.lock.json.
+func errMissingLockfile() error {
+	return lockMismatch("missing lock file, run eleconf update")
+}
 
 // NewSchemaLockFile creates a lockfile from loaded schemas and exemplars.
 func NewSchemaLockFile(
@@ -79,15 +105,15 @@ func (lf *SchemaLockfile) Check(
 	case init && !ok:
 		return nil
 	case !ok:
-		return fmt.Errorf("missing lock file entry for %q, run eleconf update", name)
+		return lockMismatch("missing lock file entry for %q, run eleconf update", name)
 	case init && loaded.Lock.Version != lock.Version:
 		return nil
 	case loaded.Lock.Version != lock.Version:
-		return fmt.Errorf(
+		return lockMismatch(
 			"lock file version mismatch for %q, got %s expected %s, run eleconf update",
 			name, loaded.Lock.Version, lock.Version)
 	case loaded.Lock.Hash != lock.Hash:
-		return fmt.Errorf("lock file hash mismatch for %q", name)
+		return lockMismatch("lock file hash mismatch for %q", name)
 	}
 
 	return nil
@@ -103,13 +129,13 @@ func (lf *SchemaLockfile) CheckExemplars(exemplars []LoadedExemplar) error {
 	for _, ex := range exemplars {
 		lock, ok := locked[ex.Lock.Name]
 		if !ok {
-			return fmt.Errorf(
+			return lockMismatch(
 				"missing lock file entry for exemplar %q, run eleconf update",
 				ex.Lock.Name)
 		}
 
 		if ex.Lock.Hash != lock.Hash {
-			return fmt.Errorf(
+			return lockMismatch(
 				"lock file hash mismatch for exemplar %q, run eleconf update",
 				ex.Lock.Name)
 		}
@@ -118,7 +144,7 @@ func (lf *SchemaLockfile) CheckExemplars(exemplars []LoadedExemplar) error {
 	}
 
 	for name := range locked {
-		return fmt.Errorf(
+		return lockMismatch(
 			"exemplar %q in lock file but not on disk, run eleconf update",
 			name)
 	}

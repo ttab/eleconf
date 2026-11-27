@@ -125,7 +125,7 @@ func (t *Tree) LoadSchemas(
 	ctx context.Context, src SchemaSetSource,
 ) ([]LoadedSchema, error) {
 	if t.Lockfile == nil {
-		return nil, errors.New("missing lock file, run eleconf update")
+		return nil, errMissingLockfile()
 	}
 
 	return LoadSchemas(ctx, src, t.Config.SchemaSets, t.Lockfile, false)

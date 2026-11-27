@@ -132,6 +132,12 @@ func (p *EnvironmentPlan) UserTargetProblems() []*environmentv1.Problem {
 	return out
 }
 
+// ErrInvalidEnvironment is the cause of a plan that failed because the
+// tree's blocks for an environment do not make its content: a block or
+// attribute set in two files, or a value of the wrong shape. A commit
+// fixes it, unlike a failure to read the installation's state.
+var ErrInvalidEnvironment = errors.New("the tree does not make the environment's content")
+
 // ErrEnvironmentNotHeld is answered by GetEnvironmentChange for an
 // environment the installation does not hold. A plan never creates an
 // environment: it is created first, through the API, and the tree's file
@@ -162,7 +168,7 @@ func GetEnvironmentChange(
 
 	built, err := conf.EnvironmentContent(id)
 	if err != nil {
-		return nil, fmt.Errorf("build the content: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidEnvironment, err)
 	}
 
 	plan := EnvironmentPlan{
