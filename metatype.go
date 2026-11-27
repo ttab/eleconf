@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/ttab/elephant-api/repository"
 )
@@ -56,7 +58,9 @@ func GetMetaTypeChanges(
 	registerRequested := map[string]bool{}
 	unregisterRequested := map[string]bool{}
 
-	for mainType, defMeta := range usedLookup {
+	for _, mainType := range slices.Sorted(maps.Keys(usedLookup)) {
+		defMeta := usedLookup[mainType]
+
 		if !definedLookup[defMeta] && !registerRequested[defMeta] {
 			changes = append(changes, metaTypeChange{
 				Change:   metaOpRegister,
@@ -90,7 +94,9 @@ func GetMetaTypeChanges(
 		}
 	}
 
-	for mainType, currMeta := range currentLookup {
+	for _, mainType := range slices.Sorted(maps.Keys(currentLookup)) {
+		currMeta := currentLookup[mainType]
+
 		_, ok := usedLookup[mainType]
 		if ok {
 			continue
@@ -103,13 +109,14 @@ func GetMetaTypeChanges(
 		})
 	}
 
-	for metaType := range definedLookup {
+	for _, metaType := range slices.Sorted(maps.Keys(definedLookup)) {
 		if metaUsed[metaType] || unregisterRequested[metaType] {
 			continue
 		}
 
 		changes = append(changes, metaTypeChange{
-			Change: metaOpUnregister,
+			Change:   metaOpUnregister,
+			MetaType: metaType,
 		})
 
 		unregisterRequested[metaType] = true
@@ -135,10 +142,39 @@ type metaTypeChange struct {
 	MetaType string
 }
 
+// Scopes implements ConfigurationChange.
+func (mc metaTypeChange) Scopes() []string {
+	return []string{ScopeSchemaAdmin}
+}
+
+// MarshalChange implements ConfigurationChange.
+func (mc metaTypeChange) MarshalChange() ([]byte, error) {
+	var op string
+
+	switch mc.Change {
+	case metaOpRegister:
+		op = "register"
+	case metaOpUnregister:
+		op = "unregister"
+	case metaOpRegisterUse:
+		op = "register_use"
+	case metaOpUnregisterUse:
+		op = "unregister_use"
+	default:
+		return nil, fmt.Errorf("unexpected meta type operation %d", mc.Change)
+	}
+
+	return marshalChange("meta_type", struct {
+		Op       string `json:"op"`
+		MainType string `json:"main_type,omitempty"`
+		MetaType string `json:"meta_type"`
+	}{op, mc.MainType, mc.MetaType})
+}
+
 // Execute implements ConfigurationChange.
 func (mc metaTypeChange) Execute(
 	ctx context.Context,
-	c Clients,
+	c Executor,
 ) error {
 	schemas := c.GetSchemas()
 

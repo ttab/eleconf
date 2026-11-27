@@ -3,6 +3,8 @@ package eleconf
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/ttab/elephant-api/repository"
 )
@@ -45,7 +47,7 @@ func GetStatusChanges(
 			}
 		}
 
-		for stat := range currMap {
+		for _, stat := range slices.Sorted(maps.Keys(currMap)) {
 			if !wantMap[stat] {
 				changes = append(changes, statusChange{
 					Type:    doc.Type,
@@ -78,8 +80,22 @@ func (s statusChange) Describe() (ChangeOp, string) {
 		"status %q for %q", s.Status, s.Type)
 }
 
+// Scopes implements ConfigurationChange.
+func (s statusChange) Scopes() []string {
+	return []string{ScopeWorkflowAdmin}
+}
+
+// MarshalChange implements ConfigurationChange.
+func (s statusChange) MarshalChange() ([]byte, error) {
+	return marshalChange("status", struct {
+		Type     string `json:"type"`
+		Status   string `json:"status"`
+		Disabled bool   `json:"disabled"`
+	}{s.Type, s.Status, s.Disable})
+}
+
 // Execute implements ConfigurationChange.
-func (s statusChange) Execute(ctx context.Context, c Clients) error {
+func (s statusChange) Execute(ctx context.Context, c Executor) error {
 	workflows := c.GetWorkflows()
 
 	_, err := workflows.UpdateStatus(ctx,

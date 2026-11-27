@@ -4,9 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
+	"path"
+	"strings"
 
 	"github.com/ttab/newsdoc"
 )
@@ -26,48 +29,38 @@ type LoadedExemplar struct {
 	Canonical []byte
 }
 
-// LoadExemplars recursively loads all .json files from the exemplars directory.
-// The document type is determined from the "type" field in each document, not
+// LoadExemplars recursively loads all .json files from the exemplars
+// directory of a configuration directory on disk, symlinks refused. The
+// document type is determined from the "type" field in each document, not
 // from the directory structure.
-func LoadExemplars(dir string) ([]LoadedExemplar, error) {
-	exemplarsDir := filepath.Join(dir, "exemplars")
+func LoadExemplars(dir string, opts ...TreeOption) ([]LoadedExemplar, error) {
+	return LoadExemplarsFS(os.DirFS(dir), opts...)
+}
 
-	info, err := os.Stat(exemplarsDir)
-	if os.IsNotExist(err) {
+// LoadExemplarsFS loads the exemplars under "exemplars" in fsys, as
+// LoadExemplars does.
+func LoadExemplarsFS(fsys fs.FS, opts ...TreeOption) ([]LoadedExemplar, error) {
+	return newTreeReader(fsys, opts).readExemplars()
+}
+
+const exemplarsDir = "exemplars"
+
+func (r *treeReader) readExemplars() ([]LoadedExemplar, error) {
+	entry, err := r.stat(exemplarsDir)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	} else if err != nil {
-		return nil, fmt.Errorf("stat exemplars directory: %w", err)
+		return nil, err
 	}
 
-	if !info.IsDir() {
+	if !entry.IsDir() {
 		return nil, fmt.Errorf("exemplars path is not a directory: %s",
 			exemplarsDir)
 	}
 
 	var exemplars []LoadedExemplar
 
-	err = filepath.Walk(exemplarsDir, func(
-		path string, info os.FileInfo, walkErr error,
-	) error {
-		if walkErr != nil {
-			return walkErr
-		}
-
-		if info.IsDir() || filepath.Ext(path) != ".json" {
-			return nil
-		}
-
-		ex, lErr := loadExemplarFile(path, exemplarsDir)
-		if lErr != nil {
-			relPath, _ := filepath.Rel(exemplarsDir, path)
-
-			return fmt.Errorf("load exemplar %q: %w", relPath, lErr)
-		}
-
-		exemplars = append(exemplars, ex)
-
-		return nil
-	})
+	err = r.walkExemplars(exemplarsDir, &exemplars)
 	if err != nil {
 		return nil, err
 	}
@@ -75,21 +68,56 @@ func LoadExemplars(dir string) ([]LoadedExemplar, error) {
 	return exemplars, nil
 }
 
-func loadExemplarFile(path string, baseDir string) (LoadedExemplar, error) {
-	data, err := os.ReadFile(path)
+func (r *treeReader) walkExemplars(dir string, out *[]LoadedExemplar) error {
+	entries, err := r.readDir(dir)
 	if err != nil {
-		return LoadedExemplar{}, fmt.Errorf("read file: %w", err)
+		return err
 	}
 
+	for _, e := range entries {
+		name := path.Join(dir, e.Name())
+
+		if e.IsDir() {
+			err := r.walkExemplars(name, out)
+			if err != nil {
+				return err
+			}
+
+			continue
+		}
+
+		if path.Ext(name) != ".json" {
+			continue
+		}
+
+		relPath := strings.TrimPrefix(name, exemplarsDir+"/")
+
+		data, err := r.readFile(name, e)
+		if err != nil {
+			return fmt.Errorf("load exemplar %q: %w", relPath, err)
+		}
+
+		ex, err := parseExemplar(data)
+		if err != nil {
+			return fmt.Errorf("load exemplar %q: %w", relPath, err)
+		}
+
+		*out = append(*out, ex)
+	}
+
+	return nil
+}
+
+func parseExemplar(data []byte) (LoadedExemplar, error) {
 	var doc newsdoc.Document
 
-	err = json.Unmarshal(data, &doc)
+	err := json.Unmarshal(data, &doc)
 	if err != nil {
 		return LoadedExemplar{}, fmt.Errorf("parse document: %w", err)
 	}
 
 	if doc.Type == "" {
-		return LoadedExemplar{}, fmt.Errorf("document has no type field")
+		return LoadedExemplar{}, errors.New("document has no type field")
 	}
 
 	// Canonicalize by re-marshalling through encoding/json (sorts keys).
@@ -102,15 +130,13 @@ func loadExemplarFile(path string, baseDir string) (LoadedExemplar, error) {
 	hash := "sha256:" + hex.EncodeToString(h[:])
 
 	if doc.URI == "" {
-		return LoadedExemplar{}, fmt.Errorf("document has no uri field")
+		return LoadedExemplar{}, errors.New("document has no uri field")
 	}
-
-	name := doc.URI
 
 	return LoadedExemplar{
 		Lock: ExemplarLock{
 			DocType: doc.Type,
-			Name:    name,
+			Name:    doc.URI,
 			Hash:    hash,
 		},
 		Document:  doc,

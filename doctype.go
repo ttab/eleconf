@@ -3,11 +3,13 @@ package eleconf
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
+	"connectrpc.com/connect"
 	"github.com/google/go-cmp/cmp"
 	"github.com/ttab/elephant-api/repository"
-	"github.com/ttab/elephantine"
-	"github.com/twitchtv/twirp"
+	"github.com/ttab/elephantine/rpc"
 )
 
 func GetTypeConfigurationChanges(
@@ -31,7 +33,7 @@ func GetTypeConfigurationChanges(
 			&repository.GetTypeConfigurationRequest{
 				Type: typ,
 			})
-		if err != nil && !elephantine.IsTwirpErrorCode(err, twirp.NotFound) {
+		if err != nil && !rpc.IsCode(err, connect.CodeNotFound) {
 			return nil, fmt.Errorf("get current type configuration: %w", err)
 		}
 
@@ -83,7 +85,7 @@ func GetTypeConfigurationChanges(
 
 	var changes []ConfigurationChange
 
-	for k := range wantMap {
+	for _, k := range slices.Sorted(maps.Keys(wantMap)) {
 		curr := currMap[k]
 		want := wantMap[k]
 
@@ -102,7 +104,7 @@ func GetTypeConfigurationChanges(
 		changes = append(changes, &change)
 	}
 
-	for k := range currMap {
+	for _, k := range slices.Sorted(maps.Keys(currMap)) {
 		curr := currMap[k]
 
 		want, wanted := wantMap[k]
@@ -131,10 +133,10 @@ func GetTypeConfigurationChanges(
 }
 
 type TypeConfigSpec struct {
-	Bounded          bool
-	TimeExpressions  []TimeExpression
-	LabelExpressions []LabelExpression
-	Variants         []string
+	Bounded          bool              `json:"bounded"`
+	TimeExpressions  []TimeExpression  `json:"time_expressions"`
+	LabelExpressions []LabelExpression `json:"label_expressions"`
+	Variants         []string          `json:"variants"`
 }
 
 var _ ConfigurationChange = &TypeConfigurationChange{}
@@ -154,8 +156,21 @@ func (t *TypeConfigurationChange) Describe() (ChangeOp, string) {
 		"update type configuration for %q:\n%s", t.Type, t.diff)
 }
 
+// Scopes implements ConfigurationChange.
+func (t *TypeConfigurationChange) Scopes() []string {
+	return []string{ScopeSchemaAdmin}
+}
+
+// MarshalChange implements ConfigurationChange.
+func (t *TypeConfigurationChange) MarshalChange() ([]byte, error) {
+	return marshalChange("type_configuration", struct {
+		Type          string         `json:"type"`
+		Configuration TypeConfigSpec `json:"configuration"`
+	}{t.Type, t.Wanted})
+}
+
 // Execute implements ConfigurationChange.
-func (t *TypeConfigurationChange) Execute(ctx context.Context, c Clients) error {
+func (t *TypeConfigurationChange) Execute(ctx context.Context, c Executor) error {
 	schemas := c.GetSchemas()
 
 	config := repository.TypeConfiguration{

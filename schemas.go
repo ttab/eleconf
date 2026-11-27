@@ -2,6 +2,8 @@ package eleconf
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 
@@ -190,9 +192,63 @@ func (gc generationChange) Describe() (ChangeOp, string) {
 	return op, desc
 }
 
+// Scopes implements ConfigurationChange.
+func (gc generationChange) Scopes() []string {
+	return []string{ScopeSchemaAdmin}
+}
+
+// MarshalChange implements ConfigurationChange. Schemas and exemplars are
+// identified by the SHA-256 of their bytes, computed here rather than taken
+// from the source.
+func (gc generationChange) MarshalChange() ([]byte, error) {
+	type schemaForm struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+		SHA256  string `json:"sha256"`
+	}
+
+	type exemplarForm struct {
+		Name    string `json:"name"`
+		DocType string `json:"doc_type"`
+		SHA256  string `json:"sha256"`
+	}
+
+	form := struct {
+		Activation string         `json:"activation"`
+		Schemas    []schemaForm   `json:"schemas"`
+		Exemplars  []exemplarForm `json:"exemplars"`
+	}{
+		Activation: gc.Activation.String(),
+		Schemas:    make([]schemaForm, 0, len(gc.Schemas)),
+		Exemplars:  make([]exemplarForm, 0, len(gc.Exemplars)),
+	}
+
+	for _, s := range gc.Schemas {
+		sum := sha256.Sum256(s.Data)
+
+		form.Schemas = append(form.Schemas, schemaForm{
+			Name:    s.Lock.Name,
+			Version: s.Lock.Version,
+			SHA256:  hex.EncodeToString(sum[:]),
+		})
+	}
+
+	for _, ex := range gc.Exemplars {
+		sum := sha256.Sum256(ex.Canonical)
+
+		form.Exemplars = append(form.Exemplars, exemplarForm{
+			Name:    ex.Lock.Name,
+			DocType: ex.Lock.DocType,
+			SHA256:  hex.EncodeToString(sum[:]),
+		})
+	}
+
+	return marshalChange("schema_generation", form)
+}
+
 func (gc generationChange) Execute(
 	ctx context.Context,
-	clients Clients,
+	clients Executor,
 ) error {
 	schemas := clients.GetSchemas()
 

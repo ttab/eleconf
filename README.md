@@ -108,6 +108,80 @@ metric "charcount" {
 
 `aggregation` can be "replace" or "increment", defaults to "replace".
 
+### Environments
+
+The same directory can hold the configuration of the newsroom client's environments, which elephant-environment holds: plugins with versions and settings, flags, unit targets, services, host settings and the core module. `eleconf apply` does not apply them; elephant-environment plans and applies them from the configuration repository. See `examples/environment` for a complete example.
+
+Blocks in ordinary `.hcl` files are shared by every environment. A file named `<environment id>.env.hcl` holds the values of that environment only; every other `*.env.hcl` file is skipped for it. A deployment plans only the environments that have such a file and that it holds: a branch can carry every environment's file, and the files of environments the deployment does not hold are neither planned nor checked, and never create an environment. An environment is created through elephant-environment's API first, and its file then plans its revisions. An environment file may hold only environment blocks. A block or attribute set both in a shared file and in the environment's file, or in two files, is an error, never a merge; it is reported when that environment is planned, so a mistake in one environment's file does not block another's.
+
+``` hcl
+core {
+  version = "v1.4.0"
+}
+
+# A hub plugin, with its settings as an HCL object.
+plugin "se.tt.print" {
+  version  = "v2.3.1"
+  settings = {
+    default_layout = "broadsheet"
+  }
+}
+
+# A built-in plugin: no version, settings only.
+plugin "core.editor" {
+  settings = {
+    spellcheck = true
+  }
+}
+
+flags = {
+  "new-planning" = true
+}
+
+unit "core://unit/sport" {
+  plugin "se.tt.results" {
+    version = "v1.2.0"
+  }
+
+  flags = {
+    "live-scores" = true
+  }
+
+  preferred_handlers = {
+    "core/article" = "se.tt.print"
+  }
+}
+```
+
+And in `tt-stage.env.hcl`:
+
+``` hcl
+environment {
+  name     = "TT"
+  language = "sv-se"
+  label    = "stage"
+}
+
+services = {
+  repository = "https://repository.api.stage.tt.se"
+}
+
+host {
+  observability_collector = "https://faro.stage.tt.se/collect"
+  ui_configuration = {
+    theme = "tt"
+  }
+}
+```
+
+`settings` and `ui_configuration` are HCL objects, encoded to the JSON text the API holds and compared by meaning, not bytes. Numbers keep their exact value: an integer beyond what a 64-bit float holds is written as given. A plugin's settings are set in one place, its base `plugin` block or a unit's. User targets, the publisher allow-list and lowerings are not part of the format: they are written through elephant-environment's API, and a lowering is confirmed when applying.
+
+HCL is evaluated without variables or functions, and a configuration directory is read without following symlinks, within limits on the number and size of files.
+
+## The planner library
+
+The `eleconf` package is the planner that both this tool and elephant-environment use. `ReadTree` reads a configuration from an `fs.FS` (`NewGitTreeFS` over a commit's tree, or `os.DirFS`), `NewPlanner` takes the repository clients to read current state with and the source to load schemas from, `WithEnvironments` adds the environments through an interface the service implements, and a `Plan` answers its changes, each with a stable serialised form and the scopes executing it needs, and a digest over them. Executing goes through separate clients that act as the person applying. The package documentation describes the contract.
+
 ## Usage
 
 All changes to schemas require lockfile update. So the first thing you have to do for a new configuration directory is to run the update command. This will not change anything in the repository, but will check that the referenced schema versions exist and update the lock file.

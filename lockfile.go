@@ -31,9 +31,14 @@ func LoadLockFile(fileName string) (*SchemaLockfile, error) {
 		return nil, fmt.Errorf("read lock file: %w", err)
 	}
 
+	return ParseLockFile(data)
+}
+
+// ParseLockFile parses a lockfile's contents.
+func ParseLockFile(data []byte) (*SchemaLockfile, error) {
 	var lf SchemaLockfile
 
-	err = json.Unmarshal(data, &lf)
+	err := json.Unmarshal(data, &lf)
 	if err != nil {
 		return nil, fmt.Errorf("parse lock file: %w", err)
 	}

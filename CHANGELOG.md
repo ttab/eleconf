@@ -3,6 +3,33 @@
 All notable changes after v1.0.0 are documented here. Entries are derived from
 the release tags; the linked commits and PRs hold the detail.
 
+## Unreleased
+
+**Library change:** the package is now the planner elephant-environment
+imports. `ConfigurationChange` gains `Scopes` and `MarshalChange`, and
+`Execute` takes an `Executor` instead of `Clients`. The command-line tool
+behaves as before.
+
+Changes:
+
+- The configuration format gains the environments' blocks: `core`,
+  `plugin`, `flags`, `unit`, `environment`, `services` and `host`, shared in
+  ordinary files and per environment in `<environment id>.env.hcl`. See
+  [Environments](README.md#environments) and `examples/environment`.
+  `eleconf apply` skips them with a note.
+- A configuration is read from an `fs.FS` (`ReadTree`, `NewGitTreeFS`),
+  without following symlinks and within limits on file count and size.
+  This applies to `eleconf apply`, `update` and `generation pending` too.
+- `Planner` and `Plan` compute the repository's changes and every
+  environment's, with a digest over the changes and the scopes they need.
+  Only the environments the installation holds are planned; the files of
+  others are reported in `Plan.NotHeld` and never create an environment.
+  Planning is deterministic, where it followed map order before.
+- Schemas load through a `SchemaSetSource` the caller supplies;
+  `AddressedSchemaSources` keeps `url_template` and `repository` working.
+- Unregistering an unused meta type names the meta type.
+- Dependency upgrades: elephant-api to v0.32.0, elephantine to v0.32.0.
+
 ## [v1.2.0] - 2026-10-29
 
 **Behaviour change (environment selection):** `apply` and

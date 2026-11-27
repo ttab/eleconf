@@ -128,3 +128,18 @@ func TestReadConfigFromDirectory_Example(t *testing.T) {
 		t.Fatalf("read example configuration: %v", err)
 	}
 }
+
+func TestReadTree_Example(t *testing.T) {
+	tree, err := eleconf.ReadTree(os.DirFS(filepath.Join("examples", "tt")))
+	if err != nil {
+		t.Fatalf("read example tree: %v", err)
+	}
+
+	if tree.Lockfile == nil || len(tree.Config.SchemaSets) == 0 {
+		t.Fatal("expected the example's lockfile and schema sets")
+	}
+
+	if len(tree.Config.EnvironmentIDs()) != 0 {
+		t.Error("the repository example has no environments")
+	}
+}

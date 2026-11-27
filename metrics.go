@@ -3,6 +3,8 @@ package eleconf
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/ttab/elephant-api/repository"
 )
@@ -54,7 +56,9 @@ func GetMetricsChanges(
 
 	var changes []ConfigurationChange
 
-	for k, currAgg := range currMap {
+	for _, k := range slices.Sorted(maps.Keys(currMap)) {
+		currAgg := currMap[k]
+
 		agg, wanted := wantMap[k]
 		if !wanted {
 			changes = append(changes, &MetricUpdate{
@@ -77,7 +81,9 @@ func GetMetricsChanges(
 		})
 	}
 
-	for k, agg := range wantMap {
+	for _, k := range slices.Sorted(maps.Keys(wantMap)) {
+		agg := wantMap[k]
+
 		_, exists := currMap[k]
 		if exists {
 			continue
@@ -123,8 +129,22 @@ func (m *MetricUpdate) Describe() (ChangeOp, string) {
 	return m.Operation, desc
 }
 
+// Scopes implements ConfigurationChange.
+func (m *MetricUpdate) Scopes() []string {
+	return []string{ScopeMetricsAdmin}
+}
+
+// MarshalChange implements ConfigurationChange.
+func (m *MetricUpdate) MarshalChange() ([]byte, error) {
+	return marshalChange("metric_kind", struct {
+		Op          ChangeOp          `json:"op"`
+		Name        string            `json:"name"`
+		Aggregation MetricAggregation `json:"aggregation,omitempty"`
+	}{m.Operation, m.Kind, m.Aggregation})
+}
+
 // Execute implements ConfigurationChange.
-func (m *MetricUpdate) Execute(ctx context.Context, c Clients) error {
+func (m *MetricUpdate) Execute(ctx context.Context, c Executor) error {
 	metrics := c.GetMetrics()
 
 	switch m.Operation {

@@ -133,8 +133,9 @@ func main() {
 
 func updateAction(ctx context.Context, cmd *cli.Command) error {
 	dir := cmd.String("dir")
+	fsys := os.DirFS(dir)
 
-	conf, err := eleconf.ReadConfigFromDirectory(dir)
+	conf, err := eleconf.ReadConfig(fsys)
 	if err != nil {
 		return fmt.Errorf("read configuration: %w", err)
 	}
@@ -144,19 +145,14 @@ func updateAction(ctx context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("load lock file: %w", err)
 	}
 
-	var schemas []eleconf.LoadedSchema
-
-	for _, set := range conf.SchemaSets {
-		loaded, err := eleconf.LoadSchemaSet(ctx, set, lock, true)
-		if err != nil {
-			return fmt.Errorf("load schema set %q: %w", set.Name, err)
-		}
-
-		schemas = append(schemas, loaded...)
+	schemas, err := eleconf.LoadSchemas(ctx, eleconf.AddressedSchemaSources,
+		conf.SchemaSets, lock, true)
+	if err != nil {
+		return fmt.Errorf("load schemas: %w", err)
 	}
 
 	// Load exemplars from the exemplars/ directory.
-	exemplars, err := eleconf.LoadExemplars(dir)
+	exemplars, err := eleconf.LoadExemplarsFS(fsys)
 	if err != nil {
 		return fmt.Errorf("load exemplars: %w", err)
 	}
@@ -171,53 +167,10 @@ func updateAction(ctx context.Context, cmd *cli.Command) error {
 	return nil
 }
 
-func loadSchemasAndExemplars(
-	ctx context.Context, dir string,
-) (*eleconf.Config, []eleconf.LoadedSchema, []eleconf.LoadedExemplar, error) {
-	conf, err := eleconf.ReadConfigFromDirectory(dir)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("read configuration: %w", err)
-	}
-
-	lock, err := eleconf.LoadLockFile(eleconf.LockFilePath(dir))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil, nil, errors.New(
-			"missing lock file, run eleconf update")
-	} else if err != nil {
-		return nil, nil, nil, fmt.Errorf("load lock file: %w", err)
-	}
-
-	var schemas []eleconf.LoadedSchema
-
-	for _, set := range conf.SchemaSets {
-		loaded, err := eleconf.LoadSchemaSet(ctx, set, lock, false)
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("load schema set %q: %w",
-				set.Name, err)
-		}
-
-		schemas = append(schemas, loaded...)
-	}
-
-	exemplars, err := eleconf.LoadExemplars(dir)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("load exemplars: %w", err)
-	}
-
-	err = lock.CheckExemplars(exemplars)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	return conf, schemas, exemplars, nil
-}
-
 func applyAction(ctx context.Context, cmd *cli.Command) error {
-	dir := cmd.String("dir")
-
-	conf, schemas, exemplars, err := loadSchemasAndExemplars(ctx, dir)
+	tree, err := eleconf.ReadTree(os.DirFS(cmd.String("dir")))
 	if err != nil {
-		return err
+		return fmt.Errorf("read configuration: %w", err)
 	}
 
 	clients, err := getClients(ctx, cmd)
@@ -225,19 +178,34 @@ func applyAction(ctx context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("get API clients: %w", err)
 	}
 
-	changes, err := eleconf.GetChanges(ctx, clients, conf, schemas,
-		exemplars, repository.SchemaActivation_ACTIVATION_ACTIVE)
+	planner := eleconf.NewPlanner(clients, eleconf.AddressedSchemaSources)
+
+	plan, err := planner.Plan(ctx, tree)
 	if err != nil {
 		return fmt.Errorf("get changes: %w", err)
 	}
 
-	return displayAndApplyChanges(ctx, clients, changes)
+	if len(plan.Unplanned) > 0 {
+		fmt.Fprintf(os.Stderr,
+			"Note: environments are applied by elephant-environment, not eleconf apply; skipping %s\n\n",
+			strings.Join(plan.Unplanned, ", "))
+	}
+
+	return displayAndApplyChanges(ctx, clients, plan.Changes())
 }
 
 func generationPendingAction(ctx context.Context, cmd *cli.Command) error {
-	dir := cmd.String("dir")
+	tree, err := eleconf.ReadTree(os.DirFS(cmd.String("dir")))
+	if err != nil {
+		return fmt.Errorf("read configuration: %w", err)
+	}
 
-	conf, schemas, exemplars, err := loadSchemasAndExemplars(ctx, dir)
+	schemas, err := tree.LoadSchemas(ctx, eleconf.AddressedSchemaSources)
+	if err != nil {
+		return fmt.Errorf("load schemas: %w", err)
+	}
+
+	err = tree.Lockfile.CheckExemplars(tree.Exemplars)
 	if err != nil {
 		return err
 	}
@@ -247,8 +215,8 @@ func generationPendingAction(ctx context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("get API clients: %w", err)
 	}
 
-	changes, err := eleconf.GetGenerationChanges(ctx, clients, conf,
-		schemas, exemplars,
+	changes, err := eleconf.GetGenerationChanges(ctx, clients, tree.Config,
+		schemas, tree.Exemplars,
 		repository.SchemaActivation_ACTIVATION_PENDING)
 	if err != nil {
 		return fmt.Errorf("get generation changes: %w", err)
@@ -283,7 +251,7 @@ func displayAndApplyChanges(
 
 		warnCol := color.New(color.FgWhite, color.BgRed)
 
-		w, ok := change.(doomsayer)
+		w, ok := change.(eleconf.Warner)
 		if ok {
 			for _, msg := range w.Warnings() {
 				_, _ = warnCol.Print(" Warning: ")
@@ -326,10 +294,6 @@ func displayAndApplyChanges(
 	println("Configuration has been updated")
 
 	return nil
-}
-
-type doomsayer interface {
-	Warnings() []string
 }
 
 func askForConfirmation(s string) bool {

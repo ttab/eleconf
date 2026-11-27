@@ -7,20 +7,28 @@ import (
 	"github.com/ttab/elephant-api/repository"
 )
 
-// Clients provides access to the elephant repository API services.
+// Clients provides access to the elephant repository API services. The
+// planner reads through them; an Executor writes through them.
 type Clients interface {
 	GetWorkflows() repository.Workflows
 	GetSchemas() repository.Schemas
 	GetMetrics() repository.Metrics
 }
 
-var _ Clients = &StaticClients{}
+var _ Executor = &StaticClients{}
 
-// StaticClients is a simple Clients implementation with fixed service clients.
+// StaticClients is a simple Clients and Executor implementation with fixed
+// service clients.
 type StaticClients struct {
-	Workflows repository.Workflows
-	Schemas   repository.Schemas
-	Metrics   repository.Metrics
+	Workflows    repository.Workflows
+	Schemas      repository.Schemas
+	Metrics      repository.Metrics
+	Environments EnvironmentWriter
+}
+
+// GetEnvironmentWriter implements Executor.
+func (c *StaticClients) GetEnvironmentWriter() EnvironmentWriter {
+	return c.Environments
 }
 
 // GetMetrics implements Clients.

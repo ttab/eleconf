@@ -3,11 +3,13 @@ package eleconf
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
+	"connectrpc.com/connect"
 	"github.com/google/go-cmp/cmp"
 	"github.com/ttab/elephant-api/repository"
-	"github.com/ttab/elephantine"
-	"github.com/twitchtv/twirp"
+	"github.com/ttab/elephantine/rpc"
 )
 
 func GetWorkflowChanges(
@@ -32,7 +34,7 @@ func GetWorkflowChanges(
 			&repository.GetWorkflowRequest{
 				Type: typ,
 			})
-		if elephantine.IsTwirpErrorCode(err, twirp.NotFound) {
+		if rpc.IsCode(err, connect.CodeNotFound) {
 			continue
 		} else if err != nil {
 			return nil, fmt.Errorf(
@@ -53,7 +55,7 @@ func GetWorkflowChanges(
 
 	var changes []ConfigurationChange
 
-	for k := range wantMap {
+	for _, k := range slices.Sorted(maps.Keys(wantMap)) {
 		curr, ok := currMap[k]
 		if !ok {
 			changes = append(changes, &DocWorkflowUpdate{
@@ -82,7 +84,7 @@ func GetWorkflowChanges(
 		changes = append(changes, &up)
 	}
 
-	for k := range currMap {
+	for _, k := range slices.Sorted(maps.Keys(currMap)) {
 		_, wanted := wantMap[k]
 		if !wanted {
 			changes = append(changes, &DocWorkflowUpdate{
@@ -126,8 +128,22 @@ func (d *DocWorkflowUpdate) Describe() (ChangeOp, string) {
 	}
 }
 
+// Scopes implements ConfigurationChange.
+func (d *DocWorkflowUpdate) Scopes() []string {
+	return []string{ScopeWorkflowAdmin}
+}
+
+// MarshalChange implements ConfigurationChange.
+func (d *DocWorkflowUpdate) MarshalChange() ([]byte, error) {
+	return marshalChange("workflow", struct {
+		Op       ChangeOp          `json:"op"`
+		Type     string            `json:"type"`
+		Workflow *DocumentWorkflow `json:"workflow,omitempty"`
+	}{d.Operation, d.Type, d.Wanted})
+}
+
 // Execute implements ConfigurationChange.
-func (d *DocWorkflowUpdate) Execute(ctx context.Context, c Clients) error {
+func (d *DocWorkflowUpdate) Execute(ctx context.Context, c Executor) error {
 	wf := c.GetWorkflows()
 
 	switch d.Operation {

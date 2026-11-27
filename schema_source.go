@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"text/template"
 
 	"github.com/go-git/go-git/v5"
@@ -15,8 +17,103 @@ import (
 	"github.com/ttab/elephantine"
 )
 
+// SchemaSource loads the schemas of one schema set at its version.
 type SchemaSource interface {
 	LoadSchema(ctx context.Context, name string) (LoadedSchema, error)
+}
+
+// SchemaSetSource opens the SchemaSource a schema set loads from. The
+// caller supplies it, so that where schemas come from is the caller's
+// decision and never the configuration's: a service reads them from the
+// hub as signed artifacts with its own client, and eleconf on an
+// operator's machine may use AddressedSchemaSources.
+//
+// A loaded schema's Lock carries the set's version and the hex SHA-256 of
+// its bytes, which LoadSchemas compares with the lockfile.
+type SchemaSetSource interface {
+	OpenSchemaSet(ctx context.Context, set SchemaSet) (SchemaSource, error)
+}
+
+// SchemaSetSourceFunc is a function that is a SchemaSetSource.
+type SchemaSetSourceFunc func(ctx context.Context, set SchemaSet) (SchemaSource, error)
+
+// OpenSchemaSet implements SchemaSetSource.
+func (f SchemaSetSourceFunc) OpenSchemaSet(
+	ctx context.Context, set SchemaSet,
+) (SchemaSource, error) {
+	return f(ctx, set)
+}
+
+// AddressedSchemaSources loads a schema set from the address its
+// configuration names: url_template over HTTPS, or a clone of repository.
+// It fetches whatever address the tree's author chose, so it is only for an
+// operator's machine, never for a service planning a pushed commit.
+var AddressedSchemaSources SchemaSetSource = SchemaSetSourceFunc(openAddressedSchemaSet)
+
+func openAddressedSchemaSet(
+	ctx context.Context, set SchemaSet,
+) (SchemaSource, error) {
+	switch {
+	case strings.HasPrefix(set.URLTemplate, "https://"):
+		s, err := NewHttpSchemaSource(
+			ctx, set.URLTemplate, set.Version)
+		if err != nil {
+			return nil, fmt.Errorf("create HTTP source: %w", err)
+		}
+
+		return s, nil
+	case set.Repository != "":
+		s, err := NewGitSchemaSource(ctx, set.Repository, set.Version)
+		if err != nil {
+			return nil, fmt.Errorf("create git source: %w", err)
+		}
+
+		return s, nil
+	default:
+		return nil, errors.New("unknown schema source")
+	}
+}
+
+// LoadSchemas loads every schema of the sets from src, in order, and checks
+// each against the lockfile. With init set, as for refreshing the lockfile,
+// schemas missing from the lockfile or at another version are accepted.
+func LoadSchemas(
+	ctx context.Context,
+	src SchemaSetSource,
+	sets []SchemaSet,
+	lockfile *SchemaLockfile,
+	init bool,
+) ([]LoadedSchema, error) {
+	if lockfile == nil && !init {
+		return nil, errors.New("missing lock file, run eleconf update")
+	}
+
+	var list []LoadedSchema
+
+	for _, set := range sets {
+		source, err := src.OpenSchemaSet(ctx, set)
+		if err != nil {
+			return nil, fmt.Errorf("open schema set %q: %w", set.Name, err)
+		}
+
+		for _, name := range set.Schemas {
+			schema, err := source.LoadSchema(ctx, name)
+			if err != nil {
+				return nil, fmt.Errorf("load schema %q: %w", name, err)
+			}
+
+			if lockfile != nil {
+				err := lockfile.Check(name, schema, init)
+				if err != nil {
+					return nil, err
+				}
+			}
+
+			list = append(list, schema)
+		}
+	}
+
+	return list, nil
 }
 
 func NewHttpSchemaSource(
