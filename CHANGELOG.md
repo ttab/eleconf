@@ -42,6 +42,10 @@ Changes:
   beside `schema_admin`, `workflow_admin` and `metrics_admin`, since the
   service forwards it to the repository to execute an apply's changes. The
   service's endpoint is the clitools endpoint `environment`.
+- eleconf asks clitools for the token on every request instead of
+  holding the first one, so the token an apply forwards is renewed after
+  the confirmations and has at least five minutes left. The hub's token
+  is handled the same way.
 - `eleconf generation pending` reads schemas from the hub, as `update`
   does, and checks them against the lockfile. It stays a local command
   with your token.

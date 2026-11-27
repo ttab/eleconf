@@ -199,7 +199,7 @@ Each schema is read as the hub's verification contract asks: the version must no
 
 Every command but `diff` and `version` takes `--env` (or `ENV`) to select the environment, and the endpoints come from its configuration: `repository` and `environment` (elephant-environment, `environment.api.<host>` unless configured otherwise), and `hub` once `eleconf hub login` has run. Environments are shared with the other elephant CLI tools; `eleconf configure --well-known` sets up the TT and NTB stage and prod environments, and `eleconf configure list` shows what is configured. `--client-id` and `--client-secret` select client credentials instead of signing in in a browser.
 
-eleconf acts as you throughout. The token it sends to elephant-environment carries `env_admin` and the repository's `schema_admin`, `workflow_admin` and `metrics_admin`, since elephant-environment forwards it to the repository to execute the repository's changes; eleconf never holds a credential of the service's.
+eleconf acts as you throughout. The token it sends to elephant-environment carries `env_admin` and the repository's `schema_admin`, `workflow_admin` and `metrics_admin`, since elephant-environment forwards it to the repository to execute the repository's changes; eleconf never holds a credential of the service's. eleconf asks clitools for the token again for every request rather than keeping the one it signed in with, so a token that runs low while you read a plan is renewed before the apply, and the apply starts with at least five minutes left on it; when the cached token has five minutes or less left, the browser opens to sign in again.
 
 ### The config source
 

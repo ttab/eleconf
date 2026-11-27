@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 
 	"github.com/ttab/clitools"
 	"github.com/ttab/eleconf"
@@ -102,22 +103,87 @@ func getHTTPClient(
 
 		token = t
 	} else {
-		t, err := conf.GetAccessToken(ctx, scopes)
+		ts := newSignedInTokenSource(ctx, conf, scopes, "configuration")
+
+		// Sign in now rather than at the first request, so that the
+		// browser flow, when one is needed, comes before anything is
+		// shown or asked.
+		_, err := ts.Token()
 		if err != nil {
-			return nil, "", fmt.Errorf("get access token: %w", err)
+			return nil, "", err
 		}
 
-		err = conf.Save()
-		if err != nil {
-			slog.Warn("failed to save configuration", "err", err)
-		}
-
-		token = oauth2.StaticTokenSource(&oauth2.Token{
-			AccessToken: t.Token,
-		})
+		token = ts
 	}
 
 	return oauth2.NewClient(ctx, token), endpoint, nil
+}
+
+// signedInTokens is the part of clitools' configuration handler that
+// signedInTokenSource uses.
+type signedInTokens interface {
+	GetAccessToken(
+		ctx context.Context, scopes []string,
+	) (clitools.AccessToken, error)
+	Save() error
+}
+
+// signedInTokenSource answers the token of the person running eleconf, and
+// asks clitools for it again on every request instead of holding the one it
+// got first. clitools answers its cached token while it has more than five
+// minutes left and signs in again otherwise, so a request made after the
+// person spent a while reading a plan and answering questions, such as the
+// ApplyPlan that elephant-environment executes with the forwarded token,
+// starts with at least five minutes left on the token.
+type signedInTokenSource struct {
+	// ctx is the context the browser flow runs in when clitools has to
+	// sign in again: the command's, which outlives any one request.
+	ctx    context.Context
+	tokens signedInTokens
+	scopes []string
+	// what names the configuration in the warning when saving it fails.
+	what string
+
+	m    sync.Mutex
+	last string
+}
+
+func newSignedInTokenSource(
+	ctx context.Context, tokens signedInTokens, scopes []string, what string,
+) *signedInTokenSource {
+	return &signedInTokenSource{
+		ctx:    ctx,
+		tokens: tokens,
+		scopes: scopes,
+		what:   what,
+	}
+}
+
+// Token implements oauth2.TokenSource.
+func (s *signedInTokenSource) Token() (*oauth2.Token, error) {
+	s.m.Lock()
+	defer s.m.Unlock()
+
+	t, err := s.tokens.GetAccessToken(s.ctx, s.scopes)
+	if err != nil {
+		return nil, fmt.Errorf("get access token: %w", err)
+	}
+
+	// Save a token clitools got anew, so that the next command reuses it.
+	if t.Token != s.last {
+		err := s.tokens.Save()
+		if err != nil {
+			slog.Warn("failed to save the "+s.what, "err", err)
+		}
+
+		s.last = t.Token
+	}
+
+	return &oauth2.Token{
+		AccessToken: t.Token,
+		TokenType:   "Bearer",
+		Expiry:      t.Expires,
+	}, nil
 }
 
 // getRepositoryClients answers repository clients that act as the person

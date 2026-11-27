@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -321,19 +320,15 @@ func getHubClient(
 			cfg.AuthEnvironment, err)
 	}
 
-	token, err := handler.GetAccessToken(ctx, hubScopes)
+	ts := newSignedInTokenSource(
+		ctx, handler, hubScopes, "hub's configuration")
+
+	_, err = ts.Token()
 	if err != nil {
 		return nil, fmt.Errorf("sign in to the hub: %w", err)
 	}
 
-	err = handler.Save()
-	if err != nil {
-		slog.Warn("failed to save the hub's configuration", "err", err)
-	}
-
-	client := oauth2.NewClient(ctx, oauth2.StaticTokenSource(&oauth2.Token{
-		AccessToken: token.Token,
-	}))
+	client := oauth2.NewClient(ctx, ts)
 
 	return hubv1connect.NewHubServiceClient(client, hubURL), nil
 }
