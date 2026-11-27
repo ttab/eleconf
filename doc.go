@@ -50,6 +50,9 @@
 // Schemas come only from the SchemaSetSource the caller supplies. A
 // service supplies one that reads signed artifacts from the hub, and the
 // planner checks every loaded schema against the tree's schema.lock.json.
+// NewHubSchemaSource reads a set's schemas from the hub through a
+// HubService client, verifying each signed manifest and the bytes against
+// it; eleconf update uses it with the operator's own hub token.
 // AddressedSchemaSources fetches the address a schema set names, which a
 // pusher chooses, and is only for an operator's own machine.
 //

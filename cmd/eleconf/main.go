@@ -38,10 +38,16 @@ func main() {
 		},
 	}
 
+	envFlag := &cli.StringFlag{
+		Name:    "env",
+		Sources: cli.EnvVars("ENV"),
+	}
+
 	updateCmd := cli.Command{
-		Name:        "update",
-		Description: "Refresh schema and exemplar lockfile",
-		Action:      updateAction,
+		Name: "update",
+		Description: "Refresh the schema and exemplar lockfile, reading " +
+			"schemas from the hub configured for the environment",
+		Action: updateAction,
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:      "dir",
@@ -49,14 +55,12 @@ func main() {
 				Value:     ".",
 				TakesFile: true,
 			},
+			envFlag,
 		},
 	}
 
 	authFlags := []cli.Flag{
-		&cli.StringFlag{
-			Name:    "env",
-			Sources: cli.EnvVars("ENV"),
-		},
+		envFlag,
 		&cli.StringFlag{
 			Name:    "client-id",
 			Usage:   "Client ID",
@@ -121,6 +125,7 @@ func main() {
 			&applyCmd,
 			&generationCmd,
 			&diffCmd,
+			hubCommand(envFlag),
 			clitools.ConfigureCliCommands("eleconf", clitools.DefaultApplicationID),
 		},
 	}
@@ -145,7 +150,12 @@ func updateAction(ctx context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("load lock file: %w", err)
 	}
 
-	schemas, err := eleconf.LoadSchemas(ctx, eleconf.AddressedSchemaSources,
+	hub, err := getHubClient(ctx, cmd.String("env"))
+	if err != nil {
+		return fmt.Errorf("get hub client: %w", err)
+	}
+
+	schemas, err := eleconf.LoadSchemas(ctx, eleconf.NewHubSchemaSource(hub),
 		conf.SchemaSets, lock, true)
 	if err != nil {
 		return fmt.Errorf("load schemas: %w", err)

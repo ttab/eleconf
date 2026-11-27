@@ -10,8 +10,21 @@ imports. `ConfigurationChange` gains `Scopes` and `MarshalChange`, and
 `Execute` takes an `Executor` instead of `Clients`. The command-line tool
 behaves as before.
 
+**Behaviour change (`eleconf update`):** `update` reads schemas from the
+hub, as the person running it, and requires `--env` (or `ENV`). Configure
+the hub once per environment with `eleconf hub login --env <env> <hub-url>`.
+See [The hub](README.md#the-hub).
+
 Changes:
 
+- `eleconf update` reads every schema of a set from the hub at the set's
+  version, verifies the signed manifest as `hub-cli verify` does, refuses
+  bytes that do not match the manifest, and locks the SHA-256 the manifest
+  declares. A schema the hub does not hold at the set's version is named in
+  the error. `NewHubSchemaSource` is the `SchemaSetSource` that does this.
+- `eleconf hub login` signs in to the hub's issuer and records the hub for
+  an environment: its address as the environment's `hub` endpoint, its OIDC
+  configuration in a clitools environment named after the hub's host.
 - The configuration format gains the environments' blocks: `core`,
   `plugin`, `flags`, `unit`, `environment`, `services` and `host`, shared in
   ordinary files and per environment in `<environment id>.env.hcl`. See
@@ -35,6 +48,7 @@ Changes:
   latter's prefix.
 - Unregistering an unused meta type names the meta type.
 - Dependency upgrades: elephant-api to v0.32.0, elephantine to v0.32.0.
+  New dependency: elephant-public-api v0.4.0, for the hub's API.
 
 ## [v1.2.0] - 2026-10-29
 

@@ -21,7 +21,7 @@ See example configuration files in the examples/tt folder.
 
 An organisations schemas are often split into several files for readability, but versioned together. Therefore schemas are configured as schema sets.
 
-Schemas can either be loaded from a git repository, or over http(s).
+`eleconf update` reads every schema from the hub configured for the environment (see [The hub](#the-hub)), at the set's version, and records in `schema.lock.json` the SHA-256 the schema's signed manifest declares. Every schema of a set must be on the hub at the set's version; the error names the first one that is not. `eleconf apply` and `eleconf generation pending` still load schemas from the set's `repository` or `url_template`, described below, and check them against the lock.
 
 Example schema set block:
 
@@ -182,13 +182,33 @@ HCL is evaluated without variables or functions, and a configuration directory i
 
 The `eleconf` package is the planner that both this tool and elephant-environment use. `ReadTree` reads a configuration from an `fs.FS` (`NewGitTreeFS` over a commit's tree, or `os.DirFS`), `NewPlanner` takes the repository clients to read current state with and the source to load schemas from, `WithEnvironments` adds the environments through an interface the service implements, and a `Plan` answers its changes, each with a stable serialised form and the scopes executing it needs, and a digest over them. Executing goes through separate clients that act as the person applying. The package documentation describes the contract.
 
-## Usage
+## The hub
 
-All changes to schemas require lockfile update. So the first thing you have to do for a new configuration directory is to run the update command. This will not change anything in the repository, but will check that the referenced schema versions exist and update the lock file.
+Schemas are read from the hub as the person running eleconf. The hub accepts tokens of its own issuer, not the installation's, so eleconf signs in to the hub separately, as `hub-cli login` does. Configure the hub for an environment once:
 
 ``` shellsession
-eleconf update -dir examples/tt
+eleconf hub login --env stage https://hub.example.com
 ```
+
+This reads the hub's sign-in configuration from `<hub-url>/.well-known/cli-auth`, opens a browser to sign in to the hub's issuer, and records:
+
+* the hub's address as the `hub` endpoint of the environment, beside the installation's own endpoints (`eleconf configure list` shows it);
+* the hub's OIDC configuration in a clitools environment of its own, named after the hub's host as `hub-cli login` names it, which holds eleconf's hub token;
+* in `[user config dir]/eleconf/hub/<environment>.json`, the hub's client id and the name of that clitools environment.
+
+clitools holds one OIDC provider per environment, which is why the hub's provider is not in the installation's environment itself. An alias shares its target's hub. Later commands sign in again when the token has run out.
+
+Each schema is read as the hub's verification contract asks: the version must not be revoked, the manifest's signature must verify with an active publishing key that hashes to the fingerprint the version names, the manifest must name the schema and the version asked for, and `eleconf update` refuses bytes that do not hash to the SHA-256 the manifest declares. Whether the publisher is one the organisation trusts is not checked here: elephant-environment checks that against the environment's publisher allow-list when it plans.
+
+## Usage
+
+All changes to schemas require lockfile update. So the first thing you have to do for a new configuration directory is to run the update command. This will not change anything in the repository, but will check that the referenced schema versions exist on the hub and update the lock file. Exemplars are locked as before.
+
+``` shellsession
+eleconf update -env stage -dir examples/tt
+```
+
+`update` requires `--env` (or `ENV`) to select the environment whose hub schemas are read from.
 
 To apply the configuration to a repository installation run `apply`:
 
