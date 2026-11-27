@@ -1,8 +1,10 @@
 # Eleconf
 
-Tool for applying configuration to changes to the [Elephant repository](https://github.com/ttab/elephant-repository).
+Tool for the configuration of an Elephant installation: the [Elephant repository](https://github.com/ttab/elephant-repository)'s, and the newsroom client's environments, which [elephant-environment](https://github.com/ttab/elephant-environment) holds.
 
-Enforces configuration for:
+The configuration is kept in a git repository the organisation owns, such as ttab/repository-config-tt. The installation's elephant-environment registers it as its config source, plans every commit of its branch, and applies the head's plan when a person asks it to. eleconf is a client of that: it shows the installation's plan and asks it to apply, as you. It also refreshes the schema lockfile in a working copy before a commit, and registers a pending schema generation.
+
+The repository's configuration covers:
 
     * Schema versions
     * Meta type configuration
@@ -21,14 +23,13 @@ See example configuration files in the examples/tt folder.
 
 An organisations schemas are often split into several files for readability, but versioned together. Therefore schemas are configured as schema sets.
 
-`eleconf update` reads every schema from the hub configured for the environment (see [The hub](#the-hub)), at the set's version, and records in `schema.lock.json` the SHA-256 the schema's signed manifest declares. Every schema of a set must be on the hub at the set's version; the error names the first one that is not. `eleconf apply` and `eleconf generation pending` still load schemas from the set's `repository` or `url_template`, described below, and check them against the lock.
+A schema set is a name, a version and the schemas it holds. Every schema is a signed artifact on the hub, published at the set's version; the configuration never says where to fetch it from. `eleconf update` reads every schema from the hub configured for the environment (see [The hub](#the-hub)), at the set's version, and records in `schema.lock.json` the SHA-256 the schema's signed manifest declares. Every schema of a set must be on the hub at the set's version; the error names the first one that is not.
 
 Example schema set block:
 
 ``` hcl
 schema_set "core" {
-  version      = "v1.0.5-pre1"
-  repository   = "https://github.com/ttab/revisorschemas.git"
+  version = "v1.0.5"
 
   schemas = [
     "core",
@@ -38,13 +39,7 @@ schema_set "core" {
 }
 ```
 
-As we specify a `repository` here the version must be a valid git tag. And the schemas files themselves are assumed to be located in the root of the repository.
-
-If the schemas are to be loaded over http we can instead provide an URL template like so:
-
-``` hcl
-url_template = "https://raw.githubusercontent.com/ttab/revisorschemas/refs/tags/{{.Version}}/{{.Name}}.json"
-```
+A schema set used to name a `repository` or a `url_template` to load its schemas from. Both are gone, and a directory that still has either fails to read with a message saying what to change: remove the attribute, make sure the set's schemas are published on the hub at its version, and run `eleconf update`.
 
 ### Document types
 
@@ -110,7 +105,7 @@ metric "charcount" {
 
 ### Environments
 
-The same directory can hold the configuration of the newsroom client's environments, which elephant-environment holds: plugins with versions and settings, flags, unit targets, services, host settings and the core module. `eleconf apply` does not apply them; elephant-environment plans and applies them from the configuration repository. See `examples/environment` for a complete example.
+The same directory can hold the configuration of the newsroom client's environments, which elephant-environment holds: plugins with versions and settings, flags, unit targets, services, host settings and the core module. elephant-environment plans them with the repository's configuration, and `eleconf apply` applies both. See `examples/environment` for a complete example.
 
 Blocks in ordinary `.hcl` files are shared by every environment. A file named `<environment id>.env.hcl` holds the values of that environment only; every other `*.env.hcl` file is skipped for it. A deployment plans only the environments that have such a file and that it holds: a branch can carry every environment's file, and the files of environments the deployment does not hold are neither planned nor checked, and never create an environment. An environment is created through elephant-environment's API first, and its file then plans its revisions. An environment file may hold only environment blocks. A block or attribute set both in a shared file and in the environment's file, or in two files, is an error, never a merge; it is reported when that environment is planned, so a mistake in one environment's file does not block another's.
 
@@ -202,52 +197,87 @@ Each schema is read as the hub's verification contract asks: the version must no
 
 ## Usage
 
-All changes to schemas require lockfile update. So the first thing you have to do for a new configuration directory is to run the update command. This will not change anything in the repository, but will check that the referenced schema versions exist on the hub and update the lock file. Exemplars are locked as before.
+Every command but `diff` and `version` takes `--env` (or `ENV`) to select the environment, and the endpoints come from its configuration: `repository` and `environment` (elephant-environment, `environment.api.<host>` unless configured otherwise), and `hub` once `eleconf hub login` has run. Environments are shared with the other elephant CLI tools; `eleconf configure --well-known` sets up the TT and NTB stage and prod environments, and `eleconf configure list` shows what is configured. `--client-id` and `--client-secret` select client credentials instead of signing in in a browser.
+
+eleconf acts as you throughout. The token it sends to elephant-environment carries `env_admin` and the repository's `schema_admin`, `workflow_admin` and `metrics_admin`, since elephant-environment forwards it to the repository to execute the repository's changes; eleconf never holds a credential of the service's.
+
+### The config source
+
+The installation plans one config source: a repository, a branch and a folder within it. Register it once, and add the public key it answers to the repository as a read-only deploy key:
 
 ``` shellsession
-eleconf update -env stage -dir examples/tt
+eleconf source register -env stage --repository git@github.com:ttab/repository-config-tt.git --branch develop
 ```
 
-`update` requires `--env` (or `ENV`) to select the environment whose hub schemas are read from.
+`eleconf source` shows the source, the outcome of the latest check and poll, and the deploy key. `eleconf source rekey` generates a new deploy key; the old one stops working at once, so replace it in the repository. Changing or removing the source is done through elephant-environment's API.
 
-To apply the configuration to a repository installation run `apply`:
+### Refreshing the lockfile
+
+All changes to schemas require a lockfile update, made in a working copy and committed with the change. This does not change anything in the installation, but checks that the referenced schema versions exist on the hub and updates the lock file. Exemplars are locked as before.
 
 ``` shellsession
-eleconf apply -env stage -dir examples/tt
+eleconf update -env stage -dir .
 ```
 
-The `apply` command requires `--env` (or `ENV`) to select the environment configuration, and optionally accepts `--client-id` and `--client-secret` for client credentials authentication. The repository endpoint is resolved from the environment configuration. Environments are shared with the other elephant CLI tools; `eleconf configure --well-known` sets up the TT and NTB stage and prod environments, and `eleconf configure list` shows what is configured.
+### Planning and applying
 
-This will compare the current configuration with the one declared in the configuration directory, detail the changes, and ask for confirmation before applying.
+Push the commit, then look at the installation's plan of the source's head:
+
+``` shellsession
+eleconf plan -env stage
+```
+
+The installation polls the branch, so a commit pushed a moment ago may not be planned yet; `plan` says when the latest poll saw another head or failed. `eleconf plan --branch <branch>` plans any pushed branch of the source's repository now, to look at before it is merged. Such a plan is never applied.
+
+A plan lists the repository's changes, colour-coded `+`, `~` and `-`, with warnings such as a schema downgrade, and for each environment whether it changes, the diff of its content, and what validation thinks of it.
+
+``` shellsession
+eleconf apply -env stage
+```
+
+`apply` shows the plan of the head and asks before applying it. A plan that lowers a part or the core asks a second time, for the lowering alone. The installation applies the commit and digest you saw, the repository's changes first, as you; when the head has moved or the plan changed since, `apply` shows the new plan and asks again. An apply that fails part way leaves part of the commit applied: `apply` shows what was made and the plan of what remains, and asks again.
 
 Example use:
 
 ``` shellsession
-❯ go run ./cmd/eleconf apply -dir tt
+❯ eleconf apply -env stage
 
+Plan of develop at 5f0c1e2d4a9b...
+digest sha256:9a3c..., made 2026-11-27T10:12:04Z
+Applying it needs: schema_admin, workflow_admin, env_admin
+
+Repository
 ~ schema downgrade tt v1.1.1 => v1.0.5-pre1
  Warning:  downgrading schema
 + status "print_done" for "tt/print-article"
 - status "nonsense" for "tt/print-article"
-~ update workflow for "core/event":
-  &eleconf.DocumentWorkflow{
-  	StepZero:           "draft",
-  	Checkpoint:         "usable",
-  	NegativeCheckpoint: "unpublished",
-  	Steps: []string{
-+ 		"draft",
-  		"done",
-  		"cancelled",
-  	},
-  }
 
+Environment tt-stage
+  unchanged
 
 Do you want to apply these changes? [y/n]: y
 
-~ schema downgrade tt v1.1.1 => v1.0.5-pre1
-+ status "print_done" for "tt/print-article"
-- status "nonsense" for "tt/print-article"
-~ update workflow for "core/event"
+Apply 12 of develop at 5f0c1e2d4a9b...: succeeded
+  ~ schema downgrade tt v1.1.1 => v1.0.5-pre1
+  + status "print_done" for "tt/print-article"
+  - status "nonsense" for "tt/print-article"
 
 Configuration has been updated
 ```
+
+### Registering a pending schema generation
+
+`eleconf generation pending` registers the working copy's schema set as a pending generation, from your machine and with your token, without applying anything else. It reads the schemas from the hub and checks them against the lockfile. An apply through the installation always activates the schema set it applies.
+
+``` shellsession
+eleconf generation pending -env stage -dir .
+```
+
+### Moving from applying a working copy
+
+`eleconf apply -dir <path>` used to work out the changes on your machine and apply them from a working copy. That is gone: the installation plans and applies, and records who applied which commit. To move:
+
+1. Remove `repository` and `url_template` from every `schema_set`, publish the sets' schemas on the hub if they are not, configure the hub with `eleconf hub login`, and run `eleconf update`.
+2. Commit and push.
+3. Register the config source with `eleconf source register`, add the deploy key to the repository, and check the plan with `eleconf plan`.
+4. Apply with `eleconf apply`.

@@ -7,8 +7,19 @@ the release tags; the linked commits and PRs hold the detail.
 
 **Library change:** the package is now the planner elephant-environment
 imports. `ConfigurationChange` gains `Scopes` and `MarshalChange`, and
-`Execute` takes an `Executor` instead of `Clients`. The command-line tool
-behaves as before.
+`Execute` takes an `Executor` instead of `Clients`.
+
+**Behaviour change (`eleconf apply`):** eleconf no longer works out or
+applies changes itself. `eleconf apply` asks the installation's
+elephant-environment to apply the plan of its config source's head, as you,
+and no longer takes `--dir`. `eleconf plan` shows the installation's plan,
+and `eleconf source` registers the config source. See
+[Moving from applying a working copy](README.md#moving-from-applying-a-working-copy).
+
+**Behaviour change (`schema_set`):** a schema set is a name, a version and
+its schemas, which load from the hub only. A directory whose sets still have
+`repository` or `url_template` fails to read, with a message saying what to
+change. See [Schema sets](README.md#schema-sets).
 
 **Behaviour change (`eleconf update`):** `update` reads schemas from the
 hub, as the person running it, and requires `--env` (or `ENV`). Configure
@@ -17,6 +28,27 @@ See [The hub](README.md#the-hub).
 
 Changes:
 
+- `eleconf plan` shows the installation's stored plan of the config
+  source's head, and says when the latest poll saw another head or failed;
+  `--branch` plans any pushed branch now. The display is colour-coded as
+  before, and shows each environment's diff and validation's problems.
+- `eleconf apply` shows the head's plan, asks, asks again for a lowering,
+  and applies it by commit and plan digest. When the head moved or the plan
+  changed it shows the new plan and asks again; after a partial apply it
+  shows what was made and what remains, and asks again.
+- `eleconf source` shows the config source and its public deploy key;
+  `source register` registers it and `source rekey` generates a new key.
+- The token eleconf sends to elephant-environment asks for `env_admin`
+  beside `schema_admin`, `workflow_admin` and `metrics_admin`, since the
+  service forwards it to the repository to execute an apply's changes. The
+  service's endpoint is the clitools endpoint `environment`.
+- `eleconf generation pending` reads schemas from the hub, as `update`
+  does, and checks them against the lockfile. It stays a local command
+  with your token.
+- Removed: the local apply path, `AddressedSchemaSources`,
+  `HttpSchemaSource`, `GitSchemaSource`, `LoadSchemaSet`, `SchemaCache`,
+  `SchemaSet.Repository`, `SchemaSet.URLTemplate` and `SchemaLock.URL`. A
+  lockfile's `url` entries are ignored and dropped on the next update.
 - `eleconf update` reads every schema of a set from the hub at the set's
   version, verifies the signed manifest as `hub-cli verify` does, refuses
   bytes that do not match the manifest, and locks the SHA-256 the manifest
@@ -29,17 +61,15 @@ Changes:
   `plugin`, `flags`, `unit`, `environment`, `services` and `host`, shared in
   ordinary files and per environment in `<environment id>.env.hcl`. See
   [Environments](README.md#environments) and `examples/environment`.
-  `eleconf apply` skips them with a note.
 - A configuration is read from an `fs.FS` (`ReadTree`, `NewGitTreeFS`),
   without following symlinks and within limits on file count and size.
-  This applies to `eleconf apply`, `update` and `generation pending` too.
+  This applies to `eleconf update` and `generation pending` too.
 - `Planner` and `Plan` compute the repository's changes and every
   environment's, with a digest over the changes and the scopes they need.
   Only the environments the installation holds are planned; the files of
   others are reported in `Plan.NotHeld` and never create an environment.
   Planning is deterministic, where it followed map order before.
-- Schemas load through a `SchemaSetSource` the caller supplies;
-  `AddressedSchemaSources` keeps `url_template` and `repository` working.
+- Schemas load through a `SchemaSetSource` the caller supplies.
 - Every refusal over the lockfile (a missing lockfile, a schema or
   exemplar without an entry, another version or hash) wraps
   `ErrLockMismatch`, and a plan whose tree does not make an environment's
@@ -49,6 +79,7 @@ Changes:
 - Unregistering an unused meta type names the meta type.
 - Dependency upgrades: elephant-api to v0.32.0, elephantine to v0.32.0.
   New dependency: elephant-public-api v0.4.0, for the hub's API.
+  elephant-api's `ConfigSourceService` is not released yet.
 
 ## [v1.2.0] - 2026-10-29
 

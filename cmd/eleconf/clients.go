@@ -5,21 +5,72 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 
 	"github.com/ttab/clitools"
 	"github.com/ttab/eleconf"
+	"github.com/ttab/elephant-api/elephant/environment/v1/environmentv1connect"
 	"github.com/ttab/elephant-api/repository"
 	"github.com/urfave/cli/v3"
 	"golang.org/x/oauth2"
 )
 
-func getClients(
+// environmentEndpointName is the clitools endpoint of elephant-environment,
+// which plans and applies the installation's config source. Without an
+// explicit entry it is derived from the environment's base URL, as
+// "environment.api.<host>".
+const environmentEndpointName = "environment"
+
+// repositoryScopes is what eleconf generation pending asks for: it reads the
+// repository's schemas and registers a generation as the person running it.
+var repositoryScopes = []string{
+	eleconf.ScopeWorkflowAdmin, eleconf.ScopeSchemaAdmin, "doc_read",
+	eleconf.ScopeMetricsAdmin,
+}
+
+// serviceScopes is what eleconf asks for to talk to elephant-environment:
+// env_admin, which every config source method takes, and the repository's
+// admin scopes beside it. elephant-environment forwards the person's token
+// to the repository to execute the repository's changes of an apply, so
+// the token has to carry the scopes those changes need.
+var serviceScopes = []string{
+	eleconf.ScopeEnvAdmin, eleconf.ScopeSchemaAdmin,
+	eleconf.ScopeWorkflowAdmin, eleconf.ScopeMetricsAdmin,
+}
+
+// authFlags are the clitools authentication flags; the endpoints come from
+// the environment's configuration.
+func authFlags(envFlag cli.Flag) []cli.Flag {
+	return []cli.Flag{
+		envFlag,
+		&cli.StringFlag{
+			Name:    "client-id",
+			Usage:   "Client ID",
+			Sources: cli.EnvVars("CLIENT_ID"),
+		},
+		&cli.StringFlag{
+			Name:    "client-secret",
+			Usage:   "Client secret",
+			Sources: cli.EnvVars("CLIENT_SECRET"),
+		},
+	}
+}
+
+// getHTTPClient answers an HTTP client that sends the token of the person
+// running eleconf, and the endpoint the environment names.
+func getHTTPClient(
 	ctx context.Context,
 	cmd *cli.Command,
-) (*eleconf.StaticClients, error) {
+	endpointName string,
+	scopes []string,
+) (*http.Client, string, error) {
 	clientID := cmd.String("client-id")
 	clientSecret := cmd.String("client-secret")
 	env := cmd.String("env")
+
+	if env == "" {
+		return nil, "", errors.New("no environment given: pass --env or set ENV")
+	}
 
 	if clientID == "" {
 		clientID = clitools.DefaultApplicationID
@@ -29,29 +80,23 @@ func getClients(
 		appName, clientID, env,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("load configuration: %w", err)
+		return nil, "", fmt.Errorf("load configuration: %w", err)
 	}
 
-	endpoint, ok := conf.GetEndpoint("repository")
+	endpoint, ok := conf.GetEndpoint(endpointName)
 	if !ok {
-		return nil, errors.New(
-			"no repository endpoint configured for environment")
+		return nil, "", fmt.Errorf(
+			"no %s endpoint configured for environment %s",
+			endpointName, conf.Environment())
 	}
 
 	var token oauth2.TokenSource
-
-	// Including doc_read here lets unprivileged client check if the state
-	// is clean.
-	scopes := []string{
-		"workflow_admin", "schema_admin", "doc_read",
-		"metrics_admin",
-	}
 
 	if clientSecret != "" {
 		t, err := conf.GetClientAccessToken(
 			ctx, clientID, clientSecret, scopes)
 		if err != nil {
-			return nil, fmt.Errorf(
+			return nil, "", fmt.Errorf(
 				"get client access token: %w", err)
 		}
 
@@ -59,7 +104,7 @@ func getClients(
 	} else {
 		t, err := conf.GetAccessToken(ctx, scopes)
 		if err != nil {
-			return nil, fmt.Errorf("get access token: %w", err)
+			return nil, "", fmt.Errorf("get access token: %w", err)
 		}
 
 		err = conf.Save()
@@ -72,11 +117,42 @@ func getClients(
 		})
 	}
 
-	client := oauth2.NewClient(ctx, token)
+	return oauth2.NewClient(ctx, token), endpoint, nil
+}
+
+// getRepositoryClients answers repository clients that act as the person
+// running eleconf.
+func getRepositoryClients(
+	ctx context.Context,
+	cmd *cli.Command,
+) (*eleconf.StaticClients, error) {
+	client, endpoint, err := getHTTPClient(
+		ctx, cmd, "repository", repositoryScopes)
+	if err != nil {
+		return nil, err
+	}
 
 	return &eleconf.StaticClients{
 		Workflows: repository.NewWorkflowsProtobufClient(endpoint, client),
 		Schemas:   repository.NewSchemasProtobufClient(endpoint, client),
 		Metrics:   repository.NewMetricsProtobufClient(endpoint, client),
 	}, nil
+}
+
+// getConfigSourceClient answers a client of elephant-environment's config
+// source API that sends the token of the person running eleconf: the
+// service checks the person, and forwards the same token to the repository
+// when it applies.
+func getConfigSourceClient(
+	ctx context.Context,
+	cmd *cli.Command,
+) (environmentv1connect.ConfigSourceServiceClient, error) {
+	client, endpoint, err := getHTTPClient(
+		ctx, cmd, environmentEndpointName, serviceScopes)
+	if err != nil {
+		return nil, err
+	}
+
+	return environmentv1connect.NewConfigSourceServiceClient(
+		client, endpoint), nil
 }

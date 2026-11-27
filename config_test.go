@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/ttab/eleconf"
 )
 
@@ -141,5 +142,60 @@ func TestReadTree_Example(t *testing.T) {
 
 	if len(tree.Config.EnvironmentIDs()) != 0 {
 		t.Error("the repository example has no environments")
+	}
+}
+
+func TestReadConfigFromDirectory_SchemaSetAddress(t *testing.T) {
+	for _, attr := range []string{"repository", "url_template"} {
+		t.Run(attr, func(t *testing.T) {
+			dir := t.TempDir()
+			writeHCL(t, dir, "schemas.hcl", `
+schema_set "core" {
+  version = "v1.0.0"
+  `+attr+` = "https://example.com/schemas"
+  schemas = ["core"]
+}
+`)
+
+			_, err := eleconf.ReadConfigFromDirectory(dir)
+			if err == nil {
+				t.Fatalf("expected a schema set with %q to be refused", attr)
+			}
+
+			for _, want := range []string{
+				`schemas.hcl`, `schema_set "core"`,
+				`remove "` + attr + `"`, "hub", "eleconf update",
+			} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("expected the error to mention %q, got: %v",
+						want, err)
+				}
+			}
+		})
+	}
+}
+
+func TestReadConfigFromDirectory_SchemaSet(t *testing.T) {
+	dir := t.TempDir()
+	writeHCL(t, dir, "schemas.hcl", `
+schema_set "core" {
+  version = "v1.0.0"
+  schemas = ["core", "core-planning"]
+}
+`)
+
+	conf, err := eleconf.ReadConfigFromDirectory(dir)
+	if err != nil {
+		t.Fatalf("read the configuration: %v", err)
+	}
+
+	want := []eleconf.SchemaSet{{
+		Name:    "core",
+		Version: "v1.0.0",
+		Schemas: []string{"core", "core-planning"},
+	}}
+
+	if diff := cmp.Diff(want, conf.SchemaSets); diff != "" {
+		t.Errorf("schema sets (-want +got):\n%s", diff)
 	}
 }

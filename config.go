@@ -1,7 +1,6 @@
 package eleconf
 
 import (
-	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -50,7 +49,7 @@ func (c *Config) EnvironmentIDs() []string {
 // allowed in ordinary files.
 type fileBody struct {
 	Documents  []DocumentConfig `hcl:"document,block"`
-	SchemaSets []SchemaSet      `hcl:"schema_set,block"`
+	SchemaSets []schemaSetBlock `hcl:"schema_set,block"`
 	Metric     []MetricKind     `hcl:"metric,block"`
 
 	Identity *IdentityBlock    `hcl:"environment,block"`
@@ -118,15 +117,56 @@ type DocumentWorkflow struct {
 	Steps              []string `cty:"steps" json:"steps"`
 }
 
-// SchemaSet names a version and the schemas loaded at it. Where the schemas
-// are loaded from is up to the SchemaSetSource the caller supplies;
-// URLTemplate and Repository are only read by AddressedSchemaSources.
+// SchemaSet names a version and the schemas loaded at it: a name, a
+// version and the schemas, which the hub holds as signed artifacts. Where
+// the schemas are loaded from is up to the SchemaSetSource the caller
+// supplies, never the configuration.
 type SchemaSet struct {
-	Name        string   `hcl:"name,label"`
-	Version     string   `hcl:"version"`
-	URLTemplate string   `hcl:"url_template,optional"`
-	Repository  string   `hcl:"repository,optional"`
-	Schemas     []string `hcl:"schemas"`
+	Name    string
+	Version string
+	Schemas []string
+}
+
+// schemaSetBlock is a schema_set block as written. It decodes the
+// attributes that used to name where a set's schemas were fetched from
+// only so that a tree still using them fails with a message saying what to
+// change, rather than HCL's "Unsupported argument".
+type schemaSetBlock struct {
+	Name    string   `hcl:"name,label"`
+	Version string   `hcl:"version"`
+	Schemas []string `hcl:"schemas"`
+
+	Repository  *string `hcl:"repository,optional"`
+	URLTemplate *string `hcl:"url_template,optional"`
+}
+
+func (b schemaSetBlock) schemaSet(file string) (SchemaSet, error) {
+	for _, removed := range []struct {
+		attr string
+		set  bool
+	}{
+		{"repository", b.Repository != nil},
+		{"url_template", b.URLTemplate != nil},
+	} {
+		if !removed.set {
+			continue
+		}
+
+		attr := removed.attr
+
+		return SchemaSet{}, fmt.Errorf(
+			"%s: schema_set %q: %q is no longer supported, schemas are "+
+				"loaded from the hub only: remove %q, publish the set's "+
+				"schemas on the hub at version %q if they are not, and run "+
+				"\"eleconf update\" to refresh %s",
+			file, b.Name, attr, attr, b.Version, LockFileName)
+	}
+
+	return SchemaSet{
+		Name:    b.Name,
+		Version: b.Version,
+		Schemas: b.Schemas,
+	}, nil
 }
 
 type AttachmentConfig struct {
@@ -159,7 +199,6 @@ func ParseDocumentType(docType string) (baseType, variant string) {
 
 type SchemaLock struct {
 	Name    string `json:"name"`
-	URL     string `json:"url,omitempty"`
 	Version string `json:"version"`
 	Hash    string `json:"hash"`
 }
@@ -253,7 +292,14 @@ func (r *treeReader) readConfig() (*Config, error) {
 			return nil, err
 		}
 
-		tutti.SchemaSets = append(tutti.SchemaSets, c.SchemaSets...)
+		for _, b := range c.SchemaSets {
+			set, err := b.schemaSet(name)
+			if err != nil {
+				return nil, err
+			}
+
+			tutti.SchemaSets = append(tutti.SchemaSets, set)
+		}
 		tutti.Documents = append(tutti.Documents, c.Documents...)
 		tutti.Metric = append(tutti.Metric, c.Metric...)
 	}
@@ -363,17 +409,4 @@ func parseFile(name string, data []byte) (*fileBody, error) {
 type LoadedSchema struct {
 	Lock SchemaLock
 	Data []byte
-}
-
-// LoadSchemaSet loads a schema set from the address its configuration
-// names, with AddressedSchemaSources. It is for an operator's machine; a
-// service supplies its own SchemaSetSource to LoadSchemas instead.
-func LoadSchemaSet(
-	ctx context.Context,
-	set SchemaSet,
-	lockfile *SchemaLockfile,
-	init bool,
-) ([]LoadedSchema, error) {
-	return LoadSchemas(ctx, AddressedSchemaSources,
-		[]SchemaSet{set}, lockfile, init)
 }

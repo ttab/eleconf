@@ -52,9 +52,10 @@
 // planner checks every loaded schema against the tree's schema.lock.json.
 // NewHubSchemaSource reads a set's schemas from the hub through a
 // HubService client, verifying each signed manifest and the bytes against
-// it; eleconf update uses it with the operator's own hub token.
-// AddressedSchemaSources fetches the address a schema set names, which a
-// pusher chooses, and is only for an operator's own machine.
+// it; eleconf update and eleconf generation pending use it with the
+// operator's own hub token. A schema_set names a version and its schemas,
+// never an address: a tree that still has "repository" or "url_template"
+// fails to read, with a message saying what to change.
 //
 // A plan that fails over the lockfile wraps ErrLockMismatch, and one whose
 // tree does not make an environment's content ErrInvalidEnvironment, so

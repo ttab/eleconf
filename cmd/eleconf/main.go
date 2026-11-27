@@ -43,62 +43,53 @@ func main() {
 		Sources: cli.EnvVars("ENV"),
 	}
 
+	dirFlag := &cli.StringFlag{
+		Name:      "dir",
+		Usage:     "Configuration directory",
+		Value:     ".",
+		TakesFile: true,
+	}
+
 	updateCmd := cli.Command{
-		Name: "update",
+		Name:  "update",
+		Usage: "Refresh schema.lock.json from the hub",
 		Description: "Refresh the schema and exemplar lockfile, reading " +
 			"schemas from the hub configured for the environment",
 		Action: updateAction,
-		Flags: []cli.Flag{
-			&cli.StringFlag{
-				Name:      "dir",
-				Usage:     "Configuration directory",
-				Value:     ".",
-				TakesFile: true,
-			},
-			envFlag,
-		},
+		Flags:  []cli.Flag{dirFlag, envFlag},
 	}
 
-	authFlags := []cli.Flag{
-		envFlag,
-		&cli.StringFlag{
-			Name:    "client-id",
-			Usage:   "Client ID",
-			Sources: cli.EnvVars("CLIENT_ID"),
-		},
-		&cli.StringFlag{
-			Name:    "client-secret",
-			Usage:   "Client secret",
-			Sources: cli.EnvVars("CLIENT_SECRET"),
-		},
+	planCmd := cli.Command{
+		Name:  "plan",
+		Usage: "Show the installation's plan of a branch",
+		Description: "Show the installation's plan for the config source's " +
+			"head, or for another pushed branch of its repository",
+		Action: planAction,
+		Flags: append([]cli.Flag{
+			&cli.StringFlag{
+				Name: "branch",
+				Usage: "Plan this branch of the source's repository now, " +
+					"instead of showing the stored plan of the source's head",
+			},
+		}, authFlags(envFlag)...),
 	}
 
 	applyCmd := cli.Command{
-		Name:        "apply",
-		Description: "Applies elephant configuration",
-		Action:      applyAction,
-		Flags: append([]cli.Flag{
-			&cli.StringFlag{
-				Name:      "dir",
-				Usage:     "Configuration directory",
-				Value:     ".",
-				TakesFile: true,
-			},
-		}, authFlags...),
+		Name:  "apply",
+		Usage: "Apply the plan of the config source's head",
+		Description: "Ask the installation to apply the plan of the config " +
+			"source's head, as you",
+		Action: applyAction,
+		Flags:  authFlags(envFlag),
 	}
 
 	generationPendingCmd := cli.Command{
-		Name:        "pending",
-		Description: "Register a pending schema generation without applying other configuration",
-		Action:      generationPendingAction,
-		Flags: append([]cli.Flag{
-			&cli.StringFlag{
-				Name:      "dir",
-				Usage:     "Configuration directory",
-				Value:     ".",
-				TakesFile: true,
-			},
-		}, authFlags...),
+		Name:  "pending",
+		Usage: "Register a pending schema generation",
+		Description: "Register a pending schema generation without " +
+			"applying other configuration",
+		Action: generationPendingAction,
+		Flags:  append([]cli.Flag{dirFlag}, authFlags(envFlag)...),
 	}
 
 	generationCmd := cli.Command{
@@ -111,6 +102,7 @@ func main() {
 
 	diffCmd := cli.Command{
 		Name:        "diff",
+		Usage:       "Compare HCL configuration directories",
 		Description: "Compare HCL configuration files between two directories",
 		ArgsUsage:   "[<dir-a>] <dir-b>",
 		Action:      diffAction,
@@ -118,11 +110,13 @@ func main() {
 
 	app := &cli.Command{
 		Name:  "eleconf",
-		Usage: "Elephant repository configuration tool",
+		Usage: "Elephant configuration tool",
 		Commands: []*cli.Command{
 			&versionCmd,
 			&updateCmd,
+			&planCmd,
 			&applyCmd,
+			sourceCommand(envFlag),
 			&generationCmd,
 			&diffCmd,
 			hubCommand(envFlag),
@@ -177,40 +171,22 @@ func updateAction(ctx context.Context, cmd *cli.Command) error {
 	return nil
 }
 
-func applyAction(ctx context.Context, cmd *cli.Command) error {
-	tree, err := eleconf.ReadTree(os.DirFS(cmd.String("dir")))
-	if err != nil {
-		return fmt.Errorf("read configuration: %w", err)
-	}
-
-	clients, err := getClients(ctx, cmd)
-	if err != nil {
-		return fmt.Errorf("get API clients: %w", err)
-	}
-
-	planner := eleconf.NewPlanner(clients, eleconf.AddressedSchemaSources)
-
-	plan, err := planner.Plan(ctx, tree)
-	if err != nil {
-		return fmt.Errorf("get changes: %w", err)
-	}
-
-	if len(plan.Unplanned) > 0 {
-		fmt.Fprintf(os.Stderr,
-			"Note: environments are applied by elephant-environment, not eleconf apply; skipping %s\n\n",
-			strings.Join(plan.Unplanned, ", "))
-	}
-
-	return displayAndApplyChanges(ctx, clients, plan.Changes())
-}
-
+// generationPendingAction registers the tree's schema set as a pending
+// generation, from the operator's machine and with the operator's own
+// token. Schemas are read from the hub and checked against the lockfile, as
+// the installation reads them when it plans.
 func generationPendingAction(ctx context.Context, cmd *cli.Command) error {
 	tree, err := eleconf.ReadTree(os.DirFS(cmd.String("dir")))
 	if err != nil {
 		return fmt.Errorf("read configuration: %w", err)
 	}
 
-	schemas, err := tree.LoadSchemas(ctx, eleconf.AddressedSchemaSources)
+	hub, err := getHubClient(ctx, cmd.String("env"))
+	if err != nil {
+		return fmt.Errorf("get hub client: %w", err)
+	}
+
+	schemas, err := tree.LoadSchemas(ctx, eleconf.NewHubSchemaSource(hub))
 	if err != nil {
 		return fmt.Errorf("load schemas: %w", err)
 	}
@@ -220,7 +196,7 @@ func generationPendingAction(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	clients, err := getClients(ctx, cmd)
+	clients, err := getRepositoryClients(ctx, cmd)
 	if err != nil {
 		return fmt.Errorf("get API clients: %w", err)
 	}
@@ -243,31 +219,14 @@ func displayAndApplyChanges(
 	for _, change := range changes {
 		op, info := change.Describe()
 
-		col := color.New()
-
-		switch op {
-		case eleconf.OpAdd:
-			col.Add(color.FgGreen)
-		case eleconf.OpUpdate:
-			col.Add(color.FgYellow)
-		case eleconf.OpRemove:
-			col.Add(color.FgRed)
-		default:
-			panic(fmt.Sprintf("unexpected eleconf.ChangeOp: %#v", op))
-		}
-
-		_, _ = col.Printf("%s ", op)
-		fmt.Println(info)
-
-		warnCol := color.New(color.FgWhite, color.BgRed)
+		var warnings []string
 
 		w, ok := change.(eleconf.Warner)
 		if ok {
-			for _, msg := range w.Warnings() {
-				_, _ = warnCol.Print(" Warning: ")
-				fmt.Printf(" %s\n", msg)
-			}
+			warnings = w.Warnings()
 		}
+
+		printChange(string(op), info, warnings)
 	}
 
 	println()
@@ -306,13 +265,44 @@ func displayAndApplyChanges(
 	return nil
 }
 
-func askForConfirmation(s string) bool {
-	reader := bufio.NewReader(os.Stdin)
+// printChange prints one change with its operation colour-coded, "+"
+// green, "~" yellow and "-" red, and its warnings.
+func printChange(op string, info string, warnings []string) {
+	col := color.New()
 
+	switch op {
+	case string(eleconf.OpAdd):
+		col.Add(color.FgGreen)
+	case string(eleconf.OpUpdate):
+		col.Add(color.FgYellow)
+	case string(eleconf.OpRemove):
+		col.Add(color.FgRed)
+	}
+
+	_, _ = col.Printf("%s ", op)
+	fmt.Println(info)
+
+	printWarnings(warnings)
+}
+
+func printWarnings(warnings []string) {
+	warnCol := color.New(color.FgWhite, color.BgRed)
+
+	for _, msg := range warnings {
+		_, _ = warnCol.Print(" Warning: ")
+		fmt.Printf(" %s\n", msg)
+	}
+}
+
+// stdin is shared by every question, so that answers piped in are not lost
+// to a reader that buffered past its own line.
+var stdin = bufio.NewReader(os.Stdin)
+
+func askForConfirmation(s string) bool {
 	for {
 		fmt.Printf("%s [y/n]: ", s)
 
-		response, err := reader.ReadString('\n')
+		response, err := stdin.ReadString('\n')
 		if err != nil {
 			println(err.Error())
 

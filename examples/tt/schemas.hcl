@@ -1,6 +1,9 @@
+# Schemas are loaded from the hub, as signed artifacts, at the set's
+# version; schema.lock.json records the SHA-256 each signed manifest
+# declares. Refresh it with "eleconf update" after changing a set.
+
 schema_set "core" {
-  version      = "v1.0.6"
-  repository   = "https://github.com/ttab/revisorschemas.git"
+  version = "v1.0.6"
 
   schemas = [
     "core",
@@ -10,8 +13,7 @@ schema_set "core" {
 }
 
 schema_set "tt" {
-  version      = "v1.0.5"
-  url_template = "https://raw.githubusercontent.com/ttab/revisorschemas/refs/tags/{{.Version}}/{{.Name}}.json"
+  version = "v1.0.5"
 
   schemas = [
     "tt",
@@ -22,8 +24,7 @@ schema_set "tt" {
 }
 
 schema_set "experimental" {
-  version    = "v1.0.7-genai5"
-  repository = "https://github.com/ttab/revisorschemas.git"
+  version = "v1.0.7-genai5"
 
   schemas = [
     "core-genai"

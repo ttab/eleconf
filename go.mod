@@ -88,3 +88,5 @@ require (
 	golang.org/x/tools v0.48.0 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 )
+
+replace github.com/ttab/elephant-api => /home/hugowett/LocalProjects/elephant-api-cfg-git

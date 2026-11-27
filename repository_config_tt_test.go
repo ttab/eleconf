@@ -48,11 +48,6 @@ func TestRealisticTree_Repository(t *testing.T) {
 	}
 
 	for _, set := range conf.SchemaSets {
-		if set.Repository != "" || set.URLTemplate != "" {
-			t.Errorf("schema set %q names an address; schemas load from the hub only",
-				set.Name)
-		}
-
 		if set.Version == "" {
 			t.Errorf("schema set %q names no version", set.Name)
 		}
@@ -67,8 +62,6 @@ func TestRealisticTree_Repository(t *testing.T) {
 			case lock.Version != set.Version:
 				t.Errorf("schema %q is locked at %s, its set names %s",
 					name, lock.Version, set.Version)
-			case lock.URL != "":
-				t.Errorf("schema %q is locked with an address", name)
 			}
 		}
 	}
