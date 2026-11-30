@@ -11,7 +11,7 @@ require (
 	github.com/hashicorp/hcl/v2 v2.24.0
 	github.com/pmezard/go-difflib v1.0.0
 	github.com/ttab/clitools v1.1.1
-	github.com/ttab/elephant-api v0.32.0
+	github.com/ttab/elephant-api v0.32.1
 	github.com/ttab/elephant-public-api v0.4.0
 	github.com/ttab/elephantine v0.32.0
 	github.com/ttab/newsdoc v1.1.0
@@ -88,5 +88,3 @@ require (
 	golang.org/x/tools v0.48.0 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 )
-
-replace github.com/ttab/elephant-api => /home/hugowett/LocalProjects/elephant-api-cfg-git
