@@ -3,17 +3,16 @@ package eleconf
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ttab/hybridsig/hubsig"
 	"strings"
 
 	"connectrpc.com/connect"
 	hubv1 "github.com/ttab/elephant-public-api/elephant/hub/v1"
-	"golang.org/x/crypto/ssh"
 )
 
 // HubSchemaRole is the role of a schema manifest's schema asset.
@@ -163,8 +162,9 @@ func (s *hubSchemaSource) verifyVersion(
 
 	// The signature covers the manifest bytes exactly as they arrived, so
 	// they are verified before they are parsed and never re-serialised.
-	if !ed25519.Verify(key, v.Manifest, v.Signature) {
-		return z, errors.New("the manifest's signature does not verify")
+	err = hubsig.Verify(key, v.Manifest, v.Signature)
+	if err != nil {
+		return z, fmt.Errorf("the manifest's signature does not verify: %w", err)
 	}
 
 	var m hubManifest
@@ -216,10 +216,11 @@ func (s *hubSchemaSource) verifyVersion(
 
 // activeKey resolves the publishing key that signed a version and checks
 // that it is active, that it is the key served with the version, and that
-// it hashes to the fingerprint the version names.
+// it hashes to the fingerprint the version names, whose prefix says whether
+// it is an Ed25519 or a hybrid key.
 func (s *hubSchemaSource) activeKey(
 	ctx context.Context, fingerprint string, served []byte,
-) (ed25519.PublicKey, error) {
+) ([]byte, error) {
 	res, err := s.client.GetPublishingKey(ctx, connect.NewRequest(
 		&hubv1.GetPublishingKeyRequest{
 			Fingerprint: fingerprint,
@@ -235,29 +236,18 @@ func (s *hubSchemaSource) activeKey(
 			fingerprint, key.Status)
 	}
 
-	if len(key.PublicKey) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("publishing key %s is not an Ed25519 key",
-			fingerprint)
-	}
-
 	if len(served) > 0 && !bytes.Equal(served, key.PublicKey) {
 		return nil, fmt.Errorf(
 			"the key served with the version is not the registered key %s",
 			fingerprint)
 	}
 
-	sshKey, err := ssh.NewPublicKey(ed25519.PublicKey(key.PublicKey))
+	err = hubsig.CheckFingerprint(fingerprint, key.PublicKey)
 	if err != nil {
-		return nil, fmt.Errorf("parse publishing key %s: %w", fingerprint, err)
+		return nil, fmt.Errorf("publishing key %s: %w", fingerprint, err)
 	}
 
-	if got := ssh.FingerprintSHA256(sshKey); got != fingerprint {
-		return nil, fmt.Errorf(
-			"publishing key hashes to %s, but the version names %s",
-			got, fingerprint)
-	}
-
-	return ed25519.PublicKey(key.PublicKey), nil
+	return key.PublicKey, nil
 }
 
 // readAsset reads the schema's bytes and refuses them unless they hash to

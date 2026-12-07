@@ -28,6 +28,11 @@ See [The hub](README.md#the-hub).
 
 Changes:
 
+- Schemas from the hub may be signed with a hybrid `ML-DSA-65-Ed25519`
+  publishing key as well as an Ed25519 one. The kind is told by the signing
+  identity's prefix (`ML-DSA-65-Ed25519:` or `SHA256:`) and the key's length,
+  the fingerprint is recomputed from the key, and a hybrid signature verifies
+  only when both its halves do. (ELE-1875)
 - `eleconf plan` shows the installation's stored plan of the config
   source's head, and says when the latest poll saw another head or failed;
   `--branch` plans any pushed branch now. The display is colour-coded as
