@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ttab/hybridsig/hubsig"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -161,7 +162,7 @@ func (s *hubSchemaSource) verifyVersion(
 
 	// The signature covers the manifest bytes exactly as they arrived, so
 	// they are verified before they are parsed and never re-serialised.
-	err = verifyHubSignature(key, v.Manifest, v.Signature)
+	err = hubsig.Verify(key, v.Manifest, v.Signature)
 	if err != nil {
 		return z, fmt.Errorf("the manifest's signature does not verify: %w", err)
 	}
@@ -241,7 +242,7 @@ func (s *hubSchemaSource) activeKey(
 			fingerprint)
 	}
 
-	err = checkHubFingerprint(fingerprint, key.PublicKey)
+	err = hubsig.CheckFingerprint(fingerprint, key.PublicKey)
 	if err != nil {
 		return nil, fmt.Errorf("publishing key %s: %w", fingerprint, err)
 	}

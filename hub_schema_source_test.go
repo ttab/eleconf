@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ttab/hybridsig/hubsig"
 	"strings"
 	"testing"
 
@@ -16,7 +17,6 @@ import (
 	"github.com/ttab/eleconf"
 	hubv1 "github.com/ttab/elephant-public-api/elephant/hub/v1"
 	"github.com/ttab/hybridsig"
-	"golang.org/x/crypto/ssh"
 )
 
 // fakeHub answers HubService's reads from signed schema versions.
@@ -50,13 +50,13 @@ func newKey(t *testing.T, kind string) ([]byte, func([]byte) []byte, string) {
 	t.Helper()
 
 	if kind == keyHybrid {
-		key, err := hybridsig.GenerateKey(hybridsig.MLDSA65Ed25519())
+		key, err := hybridsig.GenerateKey(hubsig.Suite())
 		if err != nil {
 			t.Fatalf("generate key: %v", err)
 		}
 
 		sign := func(data []byte) []byte {
-			sig, err := key.Sign(data, "elephant-hub")
+			sig, err := key.Sign(data, hubsig.Context)
 			if err != nil {
 				t.Fatalf("sign: %v", err)
 			}
@@ -65,7 +65,7 @@ func newKey(t *testing.T, kind string) ([]byte, func([]byte) []byte, string) {
 		}
 
 		return key.PublicKey().Bytes(), sign,
-			"ML-DSA-65-Ed25519:" + key.PublicKey().Thumbprint()
+			hubsig.HybridFingerprintPrefix + key.PublicKey().Thumbprint()
 	}
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -73,16 +73,16 @@ func newKey(t *testing.T, kind string) ([]byte, func([]byte) []byte, string) {
 		t.Fatalf("generate key: %v", err)
 	}
 
-	sshKey, err := ssh.NewPublicKey(pub)
+	fingerprint, err := hubsig.Fingerprint(pub)
 	if err != nil {
-		t.Fatalf("ssh key: %v", err)
+		t.Fatalf("fingerprint: %v", err)
 	}
 
 	sign := func(data []byte) []byte {
 		return ed25519.Sign(priv, data)
 	}
 
-	return pub, sign, ssh.FingerprintSHA256(sshKey)
+	return pub, sign, fingerprint
 }
 
 func newFakeHubKind(t *testing.T, kind string) *fakeHub {
@@ -339,7 +339,7 @@ func TestHubSchemaSourceRefuses(t *testing.T) {
 				hub.versions["se.tt@v1.7.0"].Signature = sign(
 					hub.versions["se.tt@v1.7.0"].Manifest)
 			},
-			want: "the key hashes to",
+			want: "publishing key hashes to",
 		},
 		"a key of the other kind under the fingerprint": {
 			setup: func(t *testing.T, hub *fakeHub) {

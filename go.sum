@@ -169,8 +169,8 @@ github.com/ttab/elephant-public-api v0.4.0 h1:SeznuDsTadma2IkzSZef010Cr+oNz92r9h
 github.com/ttab/elephant-public-api v0.4.0/go.mod h1:OJeufLnHohZbP/bGCh1VGnZGN15lVE/vpVg4iejg8lc=
 github.com/ttab/elephantine v0.32.0 h1:v8lIpFS8Ovfr2KqsWK6D+IiElXeKN4vI5d/vMJYcbfY=
 github.com/ttab/elephantine v0.32.0/go.mod h1:apiFCr8fYuljD0n3BDlbd+QrKw8DwCJx4Wlnxb5qoKM=
-github.com/ttab/hybridsig v0.1.0 h1:iiunmcdEqMKefCJ+dwdqkXxEKRGUyIEB7s5bVJyV278=
-github.com/ttab/hybridsig v0.1.0/go.mod h1:dz/EjgZp/NnqemSUQO/rcGaBhsa021HEkFEysLUyIrg=
+github.com/ttab/hybridsig v0.2.0 h1:1L6DlZubrapFOL13Q/EKDa3BkBbmIQC97xQImDXN2BY=
+github.com/ttab/hybridsig v0.2.0/go.mod h1:dz/EjgZp/NnqemSUQO/rcGaBhsa021HEkFEysLUyIrg=
 github.com/ttab/newsdoc v1.1.0 h1:sFmWByaIrjOiLKrgQ3isqINibAn91KxmWWP2DOwguZ8=
 github.com/ttab/newsdoc v1.1.0/go.mod h1:ccjzZc4rhelSUzIlqA7Og2g5LfnSmz9IblndQtnKvh8=
 github.com/ttab/revisor v0.11.2 h1:AwQOSrbW/zNYxC5XATxQTIckkrmbOju8Zv08h+s3BkY=
