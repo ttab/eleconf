@@ -193,7 +193,7 @@ This reads the hub's sign-in configuration from `<hub-url>/.well-known/cli-auth`
 
 clitools holds one OIDC provider per environment, which is why the hub's provider is not in the installation's environment itself. An alias shares its target's hub. Later commands sign in again when the token has run out.
 
-Each schema is read as the hub's verification contract asks: the version must not be revoked, the manifest's signature must verify with an active publishing key that hashes to the fingerprint the version names, the manifest must name the schema and the version asked for, and `eleconf update` refuses bytes that do not hash to the SHA-256 the manifest declares. Whether the publisher is one the organisation trusts is not checked here: elephant-environment checks that against the environment's publisher allow-list when it plans.
+Each schema is read as the hub's verification contract asks: the version must not be revoked, the manifest's signature must verify with an active publishing key that hashes to the fingerprint the version names (an Ed25519 key under a `SHA256:` fingerprint, or a hybrid `ML-DSA-65-Ed25519` key under an `ML-DSA-65-Ed25519:` one, whose signature verifies only when both halves do), the manifest must name the schema and the version asked for, and `eleconf update` refuses bytes that do not hash to the SHA-256 the manifest declares. Whether the publisher is one the organisation trusts is not checked here: elephant-environment checks that against the environment's publisher allow-list when it plans.
 
 ## Usage
 

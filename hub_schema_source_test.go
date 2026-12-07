@@ -15,14 +15,16 @@ import (
 	"connectrpc.com/connect"
 	"github.com/ttab/eleconf"
 	hubv1 "github.com/ttab/elephant-public-api/elephant/hub/v1"
+	"github.com/ttab/hybridsig"
 	"golang.org/x/crypto/ssh"
 )
 
 // fakeHub answers HubService's reads from signed schema versions.
 type fakeHub struct {
-	pub         ed25519.PublicKey
-	priv        ed25519.PrivateKey
+	pub         []byte
+	sign        func(data []byte) []byte
 	fingerprint string
+	kind        string
 	keyStatus   hubv1.PublishingKeyStatus
 
 	// versions by "name@version".
@@ -31,8 +33,40 @@ type fakeHub struct {
 	assets map[string][]byte
 }
 
+const (
+	keyEd25519 = "ed25519"
+	keyHybrid  = "hybrid"
+)
+
 func newFakeHub(t *testing.T) *fakeHub {
 	t.Helper()
+
+	return newFakeHubKind(t, keyEd25519)
+}
+
+// newKey makes a publishing key of the kind: its public key, a signing
+// function and its fingerprint.
+func newKey(t *testing.T, kind string) ([]byte, func([]byte) []byte, string) {
+	t.Helper()
+
+	if kind == keyHybrid {
+		key, err := hybridsig.GenerateKey(hybridsig.MLDSA65Ed25519())
+		if err != nil {
+			t.Fatalf("generate key: %v", err)
+		}
+
+		sign := func(data []byte) []byte {
+			sig, err := key.Sign(data, "elephant-hub")
+			if err != nil {
+				t.Fatalf("sign: %v", err)
+			}
+
+			return sig
+		}
+
+		return key.PublicKey().Bytes(), sign,
+			"ML-DSA-65-Ed25519:" + key.PublicKey().Thumbprint()
+	}
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -44,10 +78,23 @@ func newFakeHub(t *testing.T) *fakeHub {
 		t.Fatalf("ssh key: %v", err)
 	}
 
+	sign := func(data []byte) []byte {
+		return ed25519.Sign(priv, data)
+	}
+
+	return pub, sign, ssh.FingerprintSHA256(sshKey)
+}
+
+func newFakeHubKind(t *testing.T, kind string) *fakeHub {
+	t.Helper()
+
+	pub, sign, fingerprint := newKey(t, kind)
+
 	return &fakeHub{
 		pub:         pub,
-		priv:        priv,
-		fingerprint: ssh.FingerprintSHA256(sshKey),
+		sign:        sign,
+		fingerprint: fingerprint,
+		kind:        kind,
 		keyStatus:   hubv1.PublishingKeyStatus_PUBLISHING_KEY_STATUS_ACTIVE,
 		versions:    make(map[string]*hubv1.GetArtifactVersionResponse),
 		assets:      make(map[string][]byte),
@@ -103,7 +150,7 @@ func (h *fakeHub) publish(
 			SigningIdentity: h.fingerprint,
 		},
 		Manifest:  manifest,
-		Signature: ed25519.Sign(h.priv, manifest),
+		Signature: h.sign(manifest),
 		PublicKey: h.pub,
 	}
 
@@ -170,8 +217,18 @@ func schemaBytes(name string) []byte {
 }
 
 func TestHubSchemaSourceLocksTheManifestHash(t *testing.T) {
+	for _, kind := range []string{keyEd25519, keyHybrid} {
+		t.Run(kind, func(t *testing.T) {
+			testHubSchemaSourceLocksTheManifestHash(t, kind)
+		})
+	}
+}
+
+func testHubSchemaSourceLocksTheManifestHash(t *testing.T, kind string) {
+	t.Helper()
+
 	ctx := t.Context()
-	hub := newFakeHub(t)
+	hub := newFakeHubKind(t, kind)
 
 	hub.publish(t, "se.ecms", "v1.7.0", schemaBytes("se.ecms"), publishOpts{})
 	hub.publish(t, "se.tt", "v1.7.0", schemaBytes("se.tt"), publishOpts{})
@@ -259,6 +316,50 @@ func TestHubSchemaSourceRefuses(t *testing.T) {
 			},
 			want: "signature does not verify",
 		},
+		"a signature broken at the end": {
+			setup: func(t *testing.T, hub *fakeHub) {
+				t.Helper()
+				hub.publish(t, "se.tt", "v1.7.0", schemaBytes("se.tt"),
+					publishOpts{})
+
+				sig := hub.versions["se.tt@v1.7.0"].Signature
+				sig[len(sig)-1] ^= 0xff
+			},
+			want: "signature does not verify",
+		},
+		"a key that does not hash to its fingerprint": {
+			setup: func(t *testing.T, hub *fakeHub) {
+				t.Helper()
+				hub.publish(t, "se.tt", "v1.7.0", schemaBytes("se.tt"),
+					publishOpts{})
+
+				other, sign, _ := newKey(t, hub.kind)
+				hub.pub = other
+				hub.versions["se.tt@v1.7.0"].PublicKey = other
+				hub.versions["se.tt@v1.7.0"].Signature = sign(
+					hub.versions["se.tt@v1.7.0"].Manifest)
+			},
+			want: "the key hashes to",
+		},
+		"a key of the other kind under the fingerprint": {
+			setup: func(t *testing.T, hub *fakeHub) {
+				t.Helper()
+				hub.publish(t, "se.tt", "v1.7.0", schemaBytes("se.tt"),
+					publishOpts{})
+
+				otherKind := keyHybrid
+				if hub.kind == keyHybrid {
+					otherKind = keyEd25519
+				}
+
+				other, sign, _ := newKey(t, otherKind)
+				hub.pub = other
+				hub.versions["se.tt@v1.7.0"].PublicKey = other
+				hub.versions["se.tt@v1.7.0"].Signature = sign(
+					hub.versions["se.tt@v1.7.0"].Manifest)
+			},
+			want: "byte key",
+		},
 		"a revoked version": {
 			setup: func(t *testing.T, hub *fakeHub) {
 				t.Helper()
@@ -279,25 +380,33 @@ func TestHubSchemaSourceRefuses(t *testing.T) {
 		},
 	}
 
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			hub := newFakeHub(t)
+	for _, kind := range []string{keyEd25519, keyHybrid} {
+		for name, tc := range cases {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				hub := newFakeHubKind(t, kind)
 
-			tc.setup(t, hub)
+				tc.setup(t, hub)
 
-			_, err := eleconf.LoadSchemas(t.Context(),
-				eleconf.NewHubSchemaSource(hub), []eleconf.SchemaSet{{
-					Name:    "stable",
-					Version: "v1.7.0",
-					Schemas: []string{"se.tt"},
-				}}, nil, true)
-			if err == nil {
-				t.Fatal("want an error")
-			}
+				refuse(t, hub, tc.want)
+			})
+		}
+	}
+}
 
-			if !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("want an error containing %q, got %v", tc.want, err)
-			}
-		})
+func refuse(t *testing.T, hub *fakeHub, want string) {
+	t.Helper()
+
+	_, err := eleconf.LoadSchemas(t.Context(),
+		eleconf.NewHubSchemaSource(hub), []eleconf.SchemaSet{{
+			Name:    "stable",
+			Version: "v1.7.0",
+			Schemas: []string{"se.tt"},
+		}}, nil, true)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("want an error containing %q, got %v", want, err)
 	}
 }
