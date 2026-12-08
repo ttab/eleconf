@@ -28,6 +28,13 @@ See [The hub](README.md#the-hub).
 
 Changes:
 
+- `eleconf environment` reads an environment in elephant-environment and
+  writes it through the service's API: `get` (`--content` for the current
+  content alone), `update --file` (creating the environment when it has
+  none), `validate`, `abandon` and `publishers list|add|remove` for the
+  publisher allow-list. Each command asks for only `env_read`,
+  `env_validate`, `env_admin` or `env_trust`, and answers in protojson. See
+  [Administering environments](README.md#administering-environments).
 - `eleconf plan` shows the installation's stored plan of the config
   source's head, and says when the latest poll saw another head or failed;
   `--branch` plans any pushed branch now. The display is colour-coded as

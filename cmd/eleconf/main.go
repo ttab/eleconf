@@ -120,6 +120,7 @@ func main() {
 			&generationCmd,
 			&diffCmd,
 			hubCommand(envFlag),
+			environmentCommand(envFlag, dialEnvironment, stdin, os.Stdout),
 			clitools.ConfigureCliCommands("eleconf", clitools.DefaultApplicationID),
 		},
 	}

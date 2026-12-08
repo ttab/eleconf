@@ -107,7 +107,7 @@ metric "charcount" {
 
 The same directory can hold the configuration of the newsroom client's environments, which elephant-environment holds: plugins with versions and settings, flags, unit targets, services, host settings and the core module. elephant-environment plans them with the repository's configuration, and `eleconf apply` applies both. See `examples/environment` for a complete example.
 
-Blocks in ordinary `.hcl` files are shared by every environment. A file named `<environment id>.env.hcl` holds the values of that environment only; every other `*.env.hcl` file is skipped for it. A deployment plans only the environments that have such a file and that it holds: a branch can carry every environment's file, and the files of environments the deployment does not hold are neither planned nor checked, and never create an environment. An environment is created through elephant-environment's API first, and its file then plans its revisions. An environment file may hold only environment blocks. A block or attribute set both in a shared file and in the environment's file, or in two files, is an error, never a merge; it is reported when that environment is planned, so a mistake in one environment's file does not block another's.
+Blocks in ordinary `.hcl` files are shared by every environment. A file named `<environment id>.env.hcl` holds the values of that environment only; every other `*.env.hcl` file is skipped for it. A deployment plans only the environments that have such a file and that it holds: a branch can carry every environment's file, and the files of environments the deployment does not hold are neither planned nor checked, and never create an environment. An environment is created through elephant-environment's API first, with `eleconf environment update` (see [Administering environments](#administering-environments)), and its file then plans its revisions. An environment file may hold only environment blocks. A block or attribute set both in a shared file and in the environment's file, or in two files, is an error, never a merge; it is reported when that environment is planned, so a mistake in one environment's file does not block another's.
 
 ``` hcl
 core {
@@ -169,7 +169,7 @@ host {
 }
 ```
 
-`settings` and `ui_configuration` are HCL objects, encoded to the JSON text the API holds and compared by meaning, not bytes. Numbers keep their exact value: an integer beyond what a 64-bit float holds is written as given. A plugin's settings are set in one place, its base `plugin` block or a unit's. User targets, the publisher allow-list and lowerings are not part of the format: they are written through elephant-environment's API, and a lowering is confirmed when applying.
+`settings` and `ui_configuration` are HCL objects, encoded to the JSON text the API holds and compared by meaning, not bytes. Numbers keep their exact value: an integer beyond what a 64-bit float holds is written as given. A plugin's settings are set in one place, its base `plugin` block or a unit's. User targets, the publisher allow-list and lowerings are not part of the format: they are written through elephant-environment's API, the allow-list with `eleconf environment publishers`, and a lowering is confirmed when applying.
 
 HCL is evaluated without variables or functions, and a configuration directory is read without following symlinks, within limits on the number and size of files.
 
@@ -272,6 +272,28 @@ Configuration has been updated
 ``` shellsession
 eleconf generation pending -env stage -dir .
 ```
+
+### Administering environments
+
+`eleconf environment` reads an environment in elephant-environment, writes its revisions directly and keeps its publisher allow-list. Each command takes the environment's id as its argument, besides `--env` for the clitools environment, and asks only for the scope it needs: `get` for `env_read`, `validate` for `env_validate`, `update` and `abandon` for `env_admin`, and `publishers` for `env_trust`. The token must name the installation's organisation, as every caller's must. Every command answers in protojson; `validate` and the refusals exit non-zero, a refusal with its reason.
+
+Create an environment from its whole content as protojson, in a file or `-` for standard input. `update` reads the current revision to write over unless `--if-revision` names it, so the same command creates the environment and later changes it; `--lower` allows a revision that lowers a part or the core.
+
+``` shellsession
+eleconf environment update -env stage tt-stage --file tt-stage.json
+```
+
+`eleconf environment get <id>` prints the current and pending revision, the publishers and the alerts; `get --content` prints only the current content, in the form `update --file` takes, so `get --content`, edit, `update` is the round trip. `validate <id> --file` validates content without writing it, and `abandon <id> --reason` gives up on the pending revision.
+
+The allow-list holds the keys whose signed plugins the environment accepts. Add a key with the base64 public key and fingerprint that `hub-cli serve` or `hub-cli publishing-key` print; the fingerprint is optional and checked against the key:
+
+``` shellsession
+eleconf environment publishers add -env stage tt-stage --key <base64> --label "TT plugins" --fingerprint <fingerprint>
+```
+
+`publishers list <id>` shows the keys and the allow-list's log, and `publishers remove <id> --fingerprint` removes a key at once.
+
+Once the environment exists, its `<environment id>.env.hcl` file in the config source plans its revisions.
 
 ### Moving from applying a working copy
 
