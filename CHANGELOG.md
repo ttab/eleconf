@@ -3,7 +3,7 @@
 All notable changes after v1.0.0 are documented here. Entries are derived from
 the release tags; the linked commits and PRs hold the detail.
 
-## Unreleased
+## [v1.3.0] - 2026-12-09
 
 **Library change:** the package is now the planner elephant-environment
 imports. `ConfigurationChange` gains `Scopes` and `MarshalChange`, and
