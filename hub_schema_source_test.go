@@ -9,17 +9,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
 	"github.com/ttab/eleconf"
 	hubv1 "github.com/ttab/elephant-public-api/elephant/hub/v1"
+	"github.com/ttab/elephant-public-api/elephant/hub/v1/hubv1connect"
 	"golang.org/x/crypto/ssh"
 )
 
 // fakeHub answers HubService's reads from signed schema versions.
 type fakeHub struct {
+	hubv1connect.UnimplementedHubServiceHandler
+
 	pub         ed25519.PublicKey
 	priv        ed25519.PrivateKey
 	fingerprint string
@@ -52,6 +58,19 @@ func newFakeHub(t *testing.T) *fakeHub {
 		versions:    make(map[string]*hubv1.GetArtifactVersionResponse),
 		assets:      make(map[string][]byte),
 	}
+}
+
+// client serves the hub over HTTP and returns a client for it.
+func (h *fakeHub) client(t *testing.T) hubv1connect.HubServiceClient {
+	t.Helper()
+
+	mux := http.NewServeMux()
+	mux.Handle(hubv1connect.NewHubServiceHandler(h))
+
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	return hubv1connect.NewHubServiceClient(srv.Client(), srv.URL)
 }
 
 type publishOpts struct {
@@ -134,20 +153,35 @@ func (h *fakeHub) GetArtifactVersion(
 
 func (h *fakeHub) GetArtifactAsset(
 	_ context.Context, req *connect.Request[hubv1.GetArtifactAssetRequest],
-) (*connect.Response[hubv1.GetArtifactAssetResponse], error) {
+	stream *connect.ServerStream[hubv1.GetArtifactAssetResponse],
+) error {
 	data, ok := h.assets[req.Msg.Name+"@"+req.Msg.Version+"/"+req.Msg.Filename]
 	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound,
+		return connect.NewError(connect.CodeNotFound,
 			errors.New("no such asset"))
 	}
 
 	sum := sha256.Sum256(data)
 
-	return connect.NewResponse(&hubv1.GetArtifactAssetResponse{
+	msg := &hubv1.GetArtifactAssetResponse{
 		Filename: req.Msg.Filename,
 		Sha256:   hex.EncodeToString(sum[:]),
-		Data:     data,
-	}), nil
+		Size:     int64(len(data)),
+	}
+
+	// Small enough chunks that every asset takes several messages.
+	for chunk := range slices.Chunk(data, 5) {
+		msg.Data = chunk
+
+		err := stream.Send(msg)
+		if err != nil {
+			return fmt.Errorf("send chunk: %w", err)
+		}
+
+		msg = &hubv1.GetArtifactAssetResponse{}
+	}
+
+	return nil
 }
 
 func (h *fakeHub) GetPublishingKey(
@@ -183,7 +217,7 @@ func TestHubSchemaSourceLocksTheManifestHash(t *testing.T) {
 	}}
 
 	schemas, err := eleconf.LoadSchemas(ctx,
-		eleconf.NewHubSchemaSource(hub), sets, nil, true)
+		eleconf.NewHubSchemaSource(hub.client(t)), sets, nil, true)
 	if err != nil {
 		t.Fatalf("load schemas: %v", err)
 	}
@@ -201,7 +235,7 @@ func TestHubSchemaSourceLocksTheManifestHash(t *testing.T) {
 
 	// Loading again checks against the lock.
 	_, err = eleconf.LoadSchemas(ctx,
-		eleconf.NewHubSchemaSource(hub), sets, lock, false)
+		eleconf.NewHubSchemaSource(hub.client(t)), sets, lock, false)
 	if err != nil {
 		t.Fatalf("load schemas against the lock: %v", err)
 	}
@@ -214,7 +248,7 @@ func TestHubSchemaSourceNamesAMissingSchema(t *testing.T) {
 	hub.publish(t, "se.tt", "v1.6.3", schemaBytes("se.tt"), publishOpts{})
 
 	_, err := eleconf.LoadSchemas(t.Context(),
-		eleconf.NewHubSchemaSource(hub), []eleconf.SchemaSet{{
+		eleconf.NewHubSchemaSource(hub.client(t)), []eleconf.SchemaSet{{
 			Name:    "stable",
 			Version: "v1.7.0",
 			Schemas: []string{"se.ecms", "se.tt"},
@@ -286,7 +320,7 @@ func TestHubSchemaSourceRefuses(t *testing.T) {
 			tc.setup(t, hub)
 
 			_, err := eleconf.LoadSchemas(t.Context(),
-				eleconf.NewHubSchemaSource(hub), []eleconf.SchemaSet{{
+				eleconf.NewHubSchemaSource(hub.client(t)), []eleconf.SchemaSet{{
 					Name:    "stable",
 					Version: "v1.7.0",
 					Schemas: []string{"se.tt"},
