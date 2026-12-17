@@ -3,7 +3,7 @@
 All notable changes after v1.0.0 are documented here. Entries are derived from
 the release tags; the linked commits and PRs hold the detail.
 
-## [v1.4.0] - Unreleased
+## [v1.4.0] - 2026-12-17
 
 **Breaking (library):** `HubSchemaClient.GetArtifactAsset` returns a
 `*connect.ServerStreamForClient`, following elephant-public-api v0.5.0, where
@@ -15,9 +15,9 @@ implements the interface; an implementation of your own has to stream.
 
 Changes:
 
-- Dependency upgrades: elephant-api to v0.35.2, elephant-public-api to
-  v0.5.1, elephantine to v0.34.0, revisor to v1.0.3, go-git to v5.19.5, hcl
-  to v2.26.0 and urfave/cli to v3.15.2.
+- Dependency upgrades: elephant-api to v0.35.3, elephant-public-api to
+  v0.5.1, elephantine to v0.34.1, revisor to v1.0.4, go-git to v5.19.5, hcl
+  to v2.26.0 and urfave/cli to v3.15.2. (#26)
 
 ## [v1.3.0] - 2026-12-09
 

@@ -10,12 +10,12 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/hashicorp/hcl/v2 v2.26.0
 	github.com/pmezard/go-difflib v1.0.0
-	github.com/ttab/clitools v1.1.1
-	github.com/ttab/elephant-api v0.35.2
+	github.com/ttab/clitools v1.1.2
+	github.com/ttab/elephant-api v0.35.3
 	github.com/ttab/elephant-public-api v0.5.1
-	github.com/ttab/elephantine v0.34.0
-	github.com/ttab/newsdoc v1.1.0
-	github.com/ttab/revisor v1.0.3
+	github.com/ttab/elephantine v0.34.1
+	github.com/ttab/newsdoc v1.1.1
+	github.com/ttab/revisor v1.0.4
 	github.com/twitchtv/twirp v8.1.3+incompatible
 	github.com/urfave/cli/v3 v3.15.2
 	github.com/zclconf/go-cty v1.20.1
