@@ -29,7 +29,7 @@ type HubSchemaClient interface {
 	GetArtifactAsset(
 		ctx context.Context,
 		req *connect.Request[hubv1.GetArtifactAssetRequest],
-	) (*connect.Response[hubv1.GetArtifactAssetResponse], error)
+	) (*connect.ServerStreamForClient[hubv1.GetArtifactAssetResponse], error)
 	GetPublishingKey(
 		ctx context.Context,
 		req *connect.Request[hubv1.GetPublishingKeyRequest],
@@ -266,7 +266,7 @@ func (s *hubSchemaSource) readAsset(
 	ctx context.Context, name string,
 	v *hubv1.GetArtifactVersionResponse, asset hubManifestAsset,
 ) ([]byte, error) {
-	res, err := s.client.GetArtifactAsset(ctx, connect.NewRequest(
+	stream, err := s.client.GetArtifactAsset(ctx, connect.NewRequest(
 		&hubv1.GetArtifactAssetRequest{
 			Kind:     hubv1.ArtifactKind_ARTIFACT_KIND_SCHEMA,
 			Name:     name,
@@ -277,7 +277,22 @@ func (s *hubSchemaSource) readAsset(
 		return nil, fmt.Errorf("read the schema asset %s: %w", asset.File, err)
 	}
 
-	sum := sha256.Sum256(res.Msg.Data)
+	// The hub sends the asset in chunks. A stream that breaks off is
+	// reported by Err, and the hash covers the assembled bytes.
+	defer stream.Close() //nolint:errcheck
+
+	var data []byte
+
+	for stream.Receive() {
+		data = append(data, stream.Msg().Data...)
+	}
+
+	err = stream.Err()
+	if err != nil {
+		return nil, fmt.Errorf("read the schema asset %s: %w", asset.File, err)
+	}
+
+	sum := sha256.Sum256(data)
 
 	got := hex.EncodeToString(sum[:])
 	if got != asset.SHA256 {
@@ -286,7 +301,7 @@ func (s *hubSchemaSource) readAsset(
 			got, asset.SHA256)
 	}
 
-	return res.Msg.Data, nil
+	return data, nil
 }
 
 // sameHubVersion compares versions ignoring a leading "v", since a manifest
