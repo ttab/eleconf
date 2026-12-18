@@ -2,7 +2,6 @@ package eleconf
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/ttab/elephant-api/repository"
@@ -26,10 +25,10 @@ type Planner struct {
 // PlannerOption changes how a Planner plans.
 type PlannerOption func(p *Planner)
 
-// WithEnvironments plans, through envs, the environments the tree has a
-// "<environment id>.env.hcl" file for and envs answers as existing.
-// Without it only the repository is planned.
-func WithEnvironments(envs Environments) PlannerOption {
+// WithEnvironment plans, through envs, the deployment's one environment,
+// whose content is the tree's environment blocks. Without it only the
+// repository is planned.
+func WithEnvironment(envs Environments) PlannerOption {
 	return func(p *Planner) {
 		p.envs = envs
 	}
@@ -69,22 +68,19 @@ type Plan struct {
 	Exemplars []LoadedExemplar
 	// Repository holds the repository's changes in execution order.
 	Repository []ConfigurationChange
-	// Environments holds one entry per planned environment, by id.
-	Environments []EnvironmentPlan
-	// Unplanned names the environments the tree has a file for that were
+	// Environment is the environment's plan. It is nil when the tree
+	// sets no environment block or attribute, or when the planner had no
+	// Environments (see Unplanned).
+	Environment *EnvironmentPlan
+	// Unplanned is true when the tree sets environment blocks that were
 	// not planned, because the planner had no Environments.
-	Unplanned []string
-	// NotHeld names the environments the tree has a file for that the
-	// installation does not hold, typically another deployment's on a
-	// branch that carries every environment's file. They are neither
-	// planned nor checked, and never created.
-	NotHeld []string
+	Unplanned bool
 }
 
 // Plan loads the tree's schemas, checks them and the exemplars against the
-// lockfile, and computes the repository's changes and the changes of every
-// environment that both has a file in the tree and is held by the
-// installation (see Plan.NotHeld).
+// lockfile, and computes the repository's changes and the environment's.
+// The tree's environment blocks are the content of the deployment's one
+// environment; an environment with no revision yet plans its first.
 func (p *Planner) Plan(ctx context.Context, tree *Tree) (*Plan, error) {
 	if tree.Lockfile == nil {
 		return nil, errMissingLockfile()
@@ -112,44 +108,36 @@ func (p *Planner) Plan(ctx context.Context, tree *Tree) (*Plan, error) {
 		Repository: repoChanges,
 	}
 
-	ids := tree.Config.EnvironmentIDs()
+	if !tree.Config.HasEnvironment() {
+		return &plan, nil
+	}
 
 	if p.envs == nil {
-		plan.Unplanned = ids
+		plan.Unplanned = true
 
 		return &plan, nil
 	}
 
-	for _, id := range ids {
-		ep, err := GetEnvironmentChange(
-			ctx, p.envs, tree.Config, id, schemas)
-		if errors.Is(err, ErrEnvironmentNotHeld) {
-			plan.NotHeld = append(plan.NotHeld, id)
-
-			continue
-		} else if err != nil {
-			return nil, fmt.Errorf("plan environment %q: %w", id, err)
-		}
-
-		plan.Environments = append(plan.Environments, *ep)
+	ep, err := GetEnvironmentChange(ctx, p.envs, tree.Config, schemas)
+	if err != nil {
+		return nil, fmt.Errorf("plan the environment: %w", err)
 	}
+
+	plan.Environment = ep
 
 	return &plan, nil
 }
 
 // Changes answers every change in execution order: the repository's first,
-// so that the environment writes see the schema set the plan activates,
-// then each environment's by id.
+// so that the environment's write sees the schema set the plan activates,
+// then the environment's.
 func (p *Plan) Changes() []ConfigurationChange {
-	changes := make([]ConfigurationChange, 0,
-		len(p.Repository)+len(p.Environments))
+	changes := make([]ConfigurationChange, 0, len(p.Repository)+1)
 
 	changes = append(changes, p.Repository...)
 
-	for _, e := range p.Environments {
-		if e.Change != nil {
-			changes = append(changes, e.Change)
-		}
+	if p.Environment != nil && p.Environment.Change != nil {
+		changes = append(changes, p.Environment.Change)
 	}
 
 	return changes
@@ -167,25 +155,14 @@ func (p *Plan) Scopes() []string {
 	return RequiredScopes(p.Changes())
 }
 
-// Valid is false when validation found an error in any environment.
+// Valid is false when validation found an error in the environment.
 func (p *Plan) Valid() bool {
-	for i := range p.Environments {
-		if !p.Environments[i].Valid() {
-			return false
-		}
-	}
-
-	return true
+	return p.Environment == nil || p.Environment.Valid()
 }
 
-// Lowers is true when an environment change lowers a part or the core and
-// so needs to be confirmed with lower.
-func (p *Plan) Lowers() bool {
-	for _, e := range p.Environments {
-		if e.Change != nil && e.Change.Lowers() {
-			return true
-		}
-	}
-
-	return false
+// NewGeneration is true when the environment's change starts a new
+// generation (see EnvironmentChange.NewGeneration).
+func (p *Plan) NewGeneration() bool {
+	return p.Environment != nil && p.Environment.Change != nil &&
+		p.Environment.Change.NewGeneration()
 }

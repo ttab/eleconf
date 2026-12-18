@@ -140,8 +140,8 @@ func TestReadTree_Example(t *testing.T) {
 		t.Fatal("expected the example's lockfile and schema sets")
 	}
 
-	if len(tree.Config.EnvironmentIDs()) != 0 {
-		t.Error("the repository example has no environments")
+	if tree.Config.HasEnvironment() {
+		t.Error("the repository example has no environment blocks")
 	}
 }
 

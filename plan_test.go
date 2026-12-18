@@ -109,20 +109,26 @@ var fakeSources = eleconf.SchemaSetSourceFunc(func(
 	return fakeSource{}, nil
 })
 
+// fakeEnvironments is the deployment's environment. A nil state is an
+// environment with no revision yet.
 type fakeEnvironments struct {
-	states    map[string]*eleconf.EnvironmentState
+	state     *eleconf.EnvironmentState
 	validated []eleconf.EnvironmentValidation
+	// newGeneration is what validation answers for new_generation.
+	newGeneration bool
+	reads         int
 }
 
 func (f *fakeEnvironments) GetEnvironmentState(
-	_ context.Context, id string,
+	_ context.Context,
 ) (*eleconf.EnvironmentState, error) {
-	s, ok := f.states[id]
-	if !ok {
+	f.reads++
+
+	if f.state == nil {
 		return &eleconf.EnvironmentState{}, nil
 	}
 
-	return s, nil
+	return f.state, nil
 }
 
 func (f *fakeEnvironments) NormaliseEnvironment(
@@ -150,7 +156,10 @@ func (f *fakeEnvironments) ValidateEnvironment(
 ) (*environmentv1.ValidateEnvironmentResponse, error) {
 	f.validated = append(f.validated, req)
 
-	res := environmentv1.ValidateEnvironmentResponse{Valid: true}
+	res := environmentv1.ValidateEnvironmentResponse{
+		Valid:         true,
+		NewGeneration: f.newGeneration,
+	}
 
 	for _, t := range req.Content.Targets {
 		if t.Kind == environmentv1.TargetKind_TARGET_KIND_USER && t.Subject == "broken" {
@@ -207,10 +216,9 @@ plugin "se.a" {
   }
 }
 `)
-	writeHCL(t, dir, "stage.env.hcl", `
+	writeHCL(t, dir, "chrome.hcl", `
 environment {
-  name  = "Test"
-  label = "stage"
+  name = "Test"
 }
 
 flags = `+stageFlags+`
@@ -235,10 +243,9 @@ flags = `+stageFlags+`
 
 func stageState(revision int64, userTarget string) *eleconf.EnvironmentState {
 	return &eleconf.EnvironmentState{
-		Exists:   true,
 		Revision: revision,
 		Content: &environmentv1.EnvironmentContent{
-			Identity: &environmentv1.Identity{Name: "Test", Label: "stage"},
+			Identity: &environmentv1.Identity{Name: "Test"},
 			Plugins: []*environmentv1.PluginEntry{{
 				Id: "se.a", Version: "v1.0.0",
 				Pin: &environmentv1.Pin{ManifestSha256: "abc"},
@@ -273,7 +280,7 @@ func plan(
 	}
 
 	p, err := eleconf.NewPlanner(clients, fakeSources,
-		eleconf.WithEnvironments(envs)).Plan(t.Context(), tree)
+		eleconf.WithEnvironment(envs)).Plan(t.Context(), tree)
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}
@@ -305,26 +312,23 @@ func serialised(t *testing.T, p *eleconf.Plan) []string {
 func TestPlan_Environment(t *testing.T) {
 	dir := writePlanTree(t, `{ "new" = true }`)
 
-	envs := &fakeEnvironments{states: map[string]*eleconf.EnvironmentState{
-		"stage": stageState(7, "user-1"),
-	}}
+	envs := &fakeEnvironments{state: stageState(7, "user-1")}
 
 	p := plan(t, dir, envs)
 
-	if len(p.Environments) != 1 {
-		t.Fatalf("expected one environment plan, got %d", len(p.Environments))
+	if p.Environment == nil {
+		t.Fatal("expected the environment to be planned")
 	}
 
-	ch := p.Environments[0].Change
+	ch := p.Environment.Change
 	if ch == nil {
 		t.Fatal("expected an environment change for the flags")
 	}
 
 	req := ch.Request()
 
-	if req.IfRevision != 7 || req.Lower {
-		t.Errorf("unexpected preconditions: if_revision %d, lower %v",
-			req.IfRevision, req.Lower)
+	if req.IfRevision != 7 {
+		t.Errorf("unexpected precondition: if_revision %d", req.IfRevision)
 	}
 
 	if !req.Content.Flags["new"] || req.Content.Flags["old"] {
@@ -352,7 +356,7 @@ func TestPlan_Environment(t *testing.T) {
 	}
 
 	// Another revision number and another user target: the same digest.
-	envs.states["stage"] = stageState(9, "user-2")
+	envs.state = stageState(9, "user-2")
 
 	again := plan(t, dir, envs)
 
@@ -366,7 +370,7 @@ func TestPlan_Environment(t *testing.T) {
 			digest, digestAgain)
 	}
 
-	if again.Environments[0].Change.Request().IfRevision != 9 {
+	if again.Environment.Change.Request().IfRevision != 9 {
 		t.Error("the replanned change is not made over the new revision")
 	}
 
@@ -389,7 +393,7 @@ func TestPlan_Environment(t *testing.T) {
 		t.Fatalf("execute: %v", err)
 	}
 
-	if len(w.requests) != 1 || w.requests[0].Id != "stage" {
+	if len(w.requests) != 1 || w.requests[0].IfRevision != 7 {
 		t.Errorf("unexpected writes %v", w.requests)
 	}
 }
@@ -397,13 +401,11 @@ func TestPlan_Environment(t *testing.T) {
 func TestPlan_EnvironmentUnchanged(t *testing.T) {
 	dir := writePlanTree(t, `{ "old" = true }`)
 
-	envs := &fakeEnvironments{states: map[string]*eleconf.EnvironmentState{
-		"stage": stageState(3, "broken"),
-	}}
+	envs := &fakeEnvironments{state: stageState(3, "broken")}
 
 	p := plan(t, dir, envs)
 
-	ep := p.Environments[0]
+	ep := p.Environment
 
 	if ep.Change != nil {
 		op, desc := ep.Change.Describe()
@@ -419,48 +421,110 @@ func TestPlan_EnvironmentUnchanged(t *testing.T) {
 	}
 }
 
-func TestPlan_EnvironmentNotHeld(t *testing.T) {
-	dir := writePlanTree(t, `{}`)
-	// Another deployment's file, with a mistake in it: flags are set in
-	// a shared file too. It is neither planned nor checked.
-	writeHCL(t, dir, "prod.env.hcl", `flags = { "x" = true }`)
-
-	envs := &fakeEnvironments{states: map[string]*eleconf.EnvironmentState{
-		"stage": stageState(3, "user-1"),
-	}}
-
-	p := plan(t, dir, envs)
-
-	if len(p.Environments) != 1 || p.Environments[0].ID != "stage" {
-		t.Fatalf("expected only stage planned, got %v", p.Environments)
-	}
-
-	if !slices.Equal(p.NotHeld, []string{"prod"}) {
-		t.Errorf("expected prod not held, got %v", p.NotHeld)
-	}
-
-	for _, c := range p.Changes() {
-		if ec, ok := c.(*eleconf.EnvironmentChange); ok && ec.ID == "prod" {
-			t.Errorf("planned a change for prod: %v", ec)
-		}
-	}
-}
-
 func TestPlan_EnvironmentWithoutRevision(t *testing.T) {
-	p := plan(t, writePlanTree(t, `{}`), &fakeEnvironments{
-		states: map[string]*eleconf.EnvironmentState{
-			"stage": {Exists: true},
-		},
-	})
+	// A deployment with no revision yet: the first apply writes
+	// revision 1.
+	envs := &fakeEnvironments{}
 
-	ch := p.Environments[0].Change
+	p := plan(t, writePlanTree(t, `{}`), envs)
+
+	if p.Environment == nil {
+		t.Fatal("expected the environment to be planned")
+	}
+
+	ch := p.Environment.Change
 	if ch == nil {
 		t.Fatal("expected a change writing the first revision")
 	}
 
-	op, _ := ch.Describe()
+	op, desc := ch.Describe()
 	if op != eleconf.OpAdd || ch.Request().IfRevision != 0 {
 		t.Errorf("unexpected first revision: %s over %d", op, ch.Request().IfRevision)
+	}
+
+	if !strings.HasPrefix(desc, "the environment's first revision:\n") {
+		t.Errorf("unexpected description %q", desc)
+	}
+
+	if len(ch.Request().GetContent().GetTargets()) != 0 {
+		t.Errorf("a first revision carried targets over: %v",
+			ch.Request().GetContent().GetTargets())
+	}
+}
+
+func TestPlan_NoEnvironmentBlocks(t *testing.T) {
+	dir := writePlanTree(t, `{}`)
+
+	err := os.Remove(filepath.Join(dir, "chrome.hcl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The repository's blocks only, without the plugin.
+	shared, err := os.ReadFile(filepath.Join(dir, "schemas.hcl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	repoOnly, _, _ := strings.Cut(string(shared), `plugin "se.a"`)
+
+	writeHCL(t, dir, "schemas.hcl", repoOnly)
+
+	envs := &fakeEnvironments{state: stageState(3, "user-1")}
+
+	p := plan(t, dir, envs)
+
+	if p.Environment != nil || p.Unplanned {
+		t.Errorf("a tree without environment blocks planned the environment: %+v",
+			p.Environment)
+	}
+
+	if envs.reads != 0 || len(envs.validated) != 0 {
+		t.Errorf("read the environment %d times and validated %d times",
+			envs.reads, len(envs.validated))
+	}
+}
+
+func TestPlan_NewGeneration(t *testing.T) {
+	dir := writePlanTree(t, `{ "new" = true }`)
+
+	p := plan(t, dir, &fakeEnvironments{state: stageState(7, "user-1")})
+
+	if p.NewGeneration() {
+		t.Error("a plan validation says keeps the generation starts a new one")
+	}
+
+	p = plan(t, dir, &fakeEnvironments{
+		state:         stageState(7, "user-1"),
+		newGeneration: true,
+	})
+
+	if !p.NewGeneration() || !p.Environment.Change.NewGeneration() {
+		t.Fatal("expected the plan to start a new generation")
+	}
+
+	var warned bool
+
+	for _, w := range p.Environment.Change.Warnings() {
+		if strings.HasPrefix(w, "starts a new generation") {
+			warned = true
+		}
+	}
+
+	if !warned {
+		t.Errorf("no warning of the new generation in %v",
+			p.Environment.Change.Warnings())
+	}
+
+	// Unchanged content starts nothing, whatever validation says of
+	// the current content.
+	unchanged := plan(t, writePlanTree(t, `{ "old" = true }`), &fakeEnvironments{
+		state:         stageState(7, "user-1"),
+		newGeneration: true,
+	})
+
+	if unchanged.NewGeneration() {
+		t.Error("an unchanged environment starts a new generation")
 	}
 }
 
@@ -468,9 +532,7 @@ func TestPlan_Deterministic(t *testing.T) {
 	dir := writePlanTree(t, `{ "new" = true }`)
 
 	envs := func() *fakeEnvironments {
-		return &fakeEnvironments{states: map[string]*eleconf.EnvironmentState{
-			"stage": stageState(7, "user-1"),
-		}}
+		return &fakeEnvironments{state: stageState(7, "user-1")}
 	}
 
 	first := serialised(t, plan(t, dir, envs()))
@@ -494,7 +556,7 @@ func TestPlan_Deterministic(t *testing.T) {
 		`{"kind":"workflow","op":"-","type":"core/older"}`,
 		`{"kind":"metric_kind","op":"-","name":"y"}`,
 		`{"kind":"metric_kind","op":"+","name":"z","aggregation":"replace"}`,
-		`{"kind":"environment","op":"~","id":"stage"`,
+		`{"kind":"environment","op":"~","content":`,
 	}
 
 	if len(first) != len(want) {
@@ -525,7 +587,8 @@ func TestPlan_WithoutEnvironments(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(p.Environments) != 0 || !slices.Equal(p.Unplanned, []string{"stage"}) {
-		t.Errorf("expected stage unplanned, got %v and %v", p.Environments, p.Unplanned)
+	if p.Environment != nil || !p.Unplanned {
+		t.Errorf("expected the environment unplanned, got %v and %v",
+			p.Environment, p.Unplanned)
 	}
 }

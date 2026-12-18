@@ -21,19 +21,19 @@ import (
 )
 
 const testContent = `{
-  "identity": {"name": "TT local", "language": "sv-se", "label": "stage"},
+  "identity": {"name": "TT local", "language": "sv-se"},
   "plugins": [{"id": "se.ecms.planning"}, {"id": "se.ecms.article"}],
   "flags": {"hasDevelopmentBundles": true}
 }`
 
-// fakeEnvironments is an in-memory elephant-environment holding one
-// revision history and allow-list per environment.
+// fakeEnvironments is an in-memory elephant-environment: one deployment,
+// holding one environment's revision history and allow-list.
 type fakeEnvironments struct {
 	environmentv1connect.UnimplementedEnvironmentsServiceHandler
 	environmentv1connect.UnimplementedEnvironmentAdminServiceHandler
 
-	m    sync.Mutex
-	envs map[string]*fakeEnvironment
+	m   sync.Mutex
+	env fakeEnvironment
 }
 
 type fakeEnvironment struct {
@@ -43,31 +43,20 @@ type fakeEnvironment struct {
 	log        []*environmentv1.PublisherLogEntry
 }
 
-func (f *fakeEnvironments) env(id string) (*fakeEnvironment, error) {
-	e, ok := f.envs[id]
-	if !ok {
-		return nil, testRefusal(connect.CodeNotFound, "no_such_environment")
-	}
-
-	return e, nil
-}
-
 func (f *fakeEnvironments) GetEnvironment(
-	_ context.Context, req *connect.Request[environmentv1.GetEnvironmentRequest],
+	_ context.Context, _ *connect.Request[environmentv1.GetEnvironmentRequest],
 ) (*connect.Response[environmentv1.GetEnvironmentResponse], error) {
 	f.m.Lock()
 	defer f.m.Unlock()
 
-	e, err := f.env(req.Msg.GetId())
-	if err != nil {
-		return nil, err
-	}
-
+	// Before the first revision the environment answers at once, with
+	// no current revision.
 	return connect.NewResponse(&environmentv1.GetEnvironmentResponse{
 		Changed:    true,
-		Current:    e.current,
-		Pending:    e.pending,
-		Publishers: e.publishers,
+		Label:      "stage",
+		Current:    f.env.current,
+		Pending:    f.env.pending,
+		Publishers: f.env.publishers,
 	}), nil
 }
 
@@ -77,21 +66,17 @@ func (f *fakeEnvironments) UpdateEnvironment(
 	f.m.Lock()
 	defer f.m.Unlock()
 
-	e, ok := f.envs[req.Msg.GetId()]
-	if !ok {
-		e = &fakeEnvironment{}
-		f.envs[req.Msg.GetId()] = e
-	}
+	e := &f.env
 
 	if req.Msg.GetIfRevision() != e.current.GetNumber() {
 		return nil, testRefusal(connect.CodeFailedPrecondition, "stale_revision")
 	}
 
 	e.current = &environmentv1.Revision{
-		Number:  e.current.GetNumber() + 1,
-		State:   environmentv1.RevisionState_REVISION_STATE_CURRENT,
-		Content: req.Msg.GetContent(),
-		Lowered: req.Msg.GetLower(),
+		Number:     e.current.GetNumber() + 1,
+		State:      environmentv1.RevisionState_REVISION_STATE_CURRENT,
+		Content:    req.Msg.GetContent(),
+		Generation: 1,
 	}
 
 	return connect.NewResponse(&environmentv1.UpdateEnvironmentResponse{
@@ -118,15 +103,12 @@ func (f *fakeEnvironments) ValidateEnvironment(
 }
 
 func (f *fakeEnvironments) ListPublishers(
-	_ context.Context, req *connect.Request[environmentv1.ListPublishersRequest],
+	_ context.Context, _ *connect.Request[environmentv1.ListPublishersRequest],
 ) (*connect.Response[environmentv1.ListPublishersResponse], error) {
 	f.m.Lock()
 	defer f.m.Unlock()
 
-	e, err := f.env(req.Msg.GetId())
-	if err != nil {
-		return nil, err
-	}
+	e := &f.env
 
 	return connect.NewResponse(&environmentv1.ListPublishersResponse{
 		Publishers: e.publishers,
@@ -140,10 +122,7 @@ func (f *fakeEnvironments) AddPublisher(
 	f.m.Lock()
 	defer f.m.Unlock()
 
-	e, err := f.env(req.Msg.GetId())
-	if err != nil {
-		return nil, err
-	}
+	e := &f.env
 
 	p := &environmentv1.Publisher{
 		Fingerprint: req.Msg.GetFingerprint(),
@@ -170,10 +149,7 @@ func (f *fakeEnvironments) RemovePublisher(
 	f.m.Lock()
 	defer f.m.Unlock()
 
-	e, err := f.env(req.Msg.GetId())
-	if err != nil {
-		return nil, err
-	}
+	e := &f.env
 
 	e.publishers = slices.DeleteFunc(e.publishers, func(p *environmentv1.Publisher) bool {
 		return p.GetFingerprint() == req.Msg.GetFingerprint()
@@ -188,10 +164,7 @@ func (f *fakeEnvironments) AbandonRevision(
 	f.m.Lock()
 	defer f.m.Unlock()
 
-	e, err := f.env(req.Msg.GetId())
-	if err != nil {
-		return nil, err
-	}
+	e := &f.env
 
 	if e.pending.GetNumber() != req.Msg.GetRevision() {
 		return nil, testRefusal(connect.CodeFailedPrecondition, "not_pending")
@@ -216,7 +189,7 @@ type environmentService struct {
 func startEnvironmentService(t *testing.T) *environmentService {
 	t.Helper()
 
-	fake := &fakeEnvironments{envs: make(map[string]*fakeEnvironment)}
+	fake := &fakeEnvironments{}
 
 	mux := http.NewServeMux()
 	mux.Handle(environmentv1connect.NewEnvironmentsServiceHandler(fake))
@@ -294,7 +267,7 @@ func TestEnvironment_CreateAddAPublisherAndReadBackWithTheNarrowestScopes(t *tes
 
 	var created environmentv1.UpdateEnvironmentResponse
 
-	s.mustRun(&created, testContent, "update", "tt-local", "--file", "-")
+	s.mustRun(&created, testContent, "update", "--file", "-")
 
 	if created.GetRevision().GetNumber() != 1 {
 		t.Fatalf("created revision %d, want 1", created.GetRevision().GetNumber())
@@ -309,7 +282,7 @@ func TestEnvironment_CreateAddAPublisherAndReadBackWithTheNarrowestScopes(t *tes
 
 	var added environmentv1.AddPublisherResponse
 
-	s.mustRun(&added, "", "publishers", "add", "tt-local",
+	s.mustRun(&added, "", "publishers", "add",
 		"--key", base64.StdEncoding.EncodeToString(pub),
 		"--label", "hub-cli serve", "--fingerprint", fp)
 
@@ -324,7 +297,7 @@ func TestEnvironment_CreateAddAPublisherAndReadBackWithTheNarrowestScopes(t *tes
 
 	var got environmentv1.GetEnvironmentResponse
 
-	s.mustRun(&got, "", "get", "tt-local")
+	s.mustRun(&got, "", "get")
 
 	if s.lastScope() != scopeEnvRead {
 		t.Errorf("get asked for %q", s.lastScope())
@@ -341,7 +314,7 @@ func TestEnvironment_CreateAddAPublisherAndReadBackWithTheNarrowestScopes(t *tes
 
 	var content environmentv1.EnvironmentContent
 
-	s.mustRun(&content, "", "get", "tt-local", "--content")
+	s.mustRun(&content, "", "get", "--content")
 
 	if !proto.Equal(&content, want) {
 		t.Errorf("the stored content differs from what was written:\n%v", &content)
@@ -349,7 +322,7 @@ func TestEnvironment_CreateAddAPublisherAndReadBackWithTheNarrowestScopes(t *tes
 
 	var listed environmentv1.ListPublishersResponse
 
-	s.mustRun(&listed, "", "publishers", "list", "tt-local")
+	s.mustRun(&listed, "", "publishers", "list")
 
 	if len(listed.GetPublishers()) != 1 || len(listed.GetLog()) != 1 {
 		t.Errorf("listed %v", &listed)
@@ -361,8 +334,8 @@ func TestEnvironment_CreateAddAPublisherAndReadBackWithTheNarrowestScopes(t *tes
 
 	var removed environmentv1.RemovePublisherResponse
 
-	s.mustRun(&removed, "", "publishers", "remove", "tt-local", "--fingerprint", fp)
-	s.mustRun(&listed, "", "publishers", "list", "tt-local")
+	s.mustRun(&removed, "", "publishers", "remove", "--fingerprint", fp)
+	s.mustRun(&listed, "", "publishers", "list")
 
 	if len(listed.GetPublishers()) != 0 {
 		t.Errorf("still listed after removal: %v", listed.GetPublishers())
@@ -374,26 +347,34 @@ func TestEnvironment_UpdateWritesOverTheCurrentRevisionUnlessToldWhich(t *testin
 
 	var res environmentv1.UpdateEnvironmentResponse
 
-	s.mustRun(&res, testContent, "update", "tt-local", "--file", "-")
-	s.mustRun(&res, testContent, "update", "tt-local", "--file", "-")
+	s.mustRun(&res, testContent, "update", "--file", "-")
+	s.mustRun(&res, testContent, "update", "--file", "-")
 
 	if res.GetRevision().GetNumber() != 2 {
 		t.Fatalf("revision %d, want 2", res.GetRevision().GetNumber())
 	}
 
 	_, err := s.run(testContent,
-		"update", "tt-local", "--file", "-", "--if-revision", "1")
+		"update", "--file", "-", "--if-revision", "1")
 	if err == nil || !strings.Contains(err.Error(), "(stale_revision)") {
 		t.Fatalf("a stale --if-revision gave %v, want a refusal with its reason", err)
 	}
 }
 
-func TestEnvironment_GetOfAMissingEnvironmentNamesTheReason(t *testing.T) {
+func TestEnvironment_AnEmptyDeploymentHasNoCurrentRevision(t *testing.T) {
 	s := startEnvironmentService(t)
 
-	_, err := s.run("", "get", "tt-local")
-	if err == nil || !strings.Contains(err.Error(), "(no_such_environment)") {
-		t.Fatalf("get of a missing environment gave %v", err)
+	var got environmentv1.GetEnvironmentResponse
+
+	s.mustRun(&got, "", "get")
+
+	if got.GetCurrent() != nil || got.GetLabel() != "stage" {
+		t.Errorf("got %v", &got)
+	}
+
+	_, err := s.run("", "get", "--content")
+	if err == nil || !strings.Contains(err.Error(), "no current revision") {
+		t.Fatalf("get --content of an empty deployment gave %v", err)
 	}
 }
 
@@ -401,7 +382,7 @@ func TestEnvironment_ValidateFailsOnInvalidContentAndPrintsTheProblems(t *testin
 	s := startEnvironmentService(t)
 
 	out, err := s.run(`{"identity": {"language": "sv"}}`,
-		"validate", "tt-local", "--file", "-")
+		"validate", "--file", "-")
 	if err == nil {
 		t.Fatal("invalid content passed")
 	}
@@ -414,7 +395,7 @@ func TestEnvironment_ValidateFailsOnInvalidContentAndPrintsTheProblems(t *testin
 		t.Errorf("validate asked for %q", s.lastScope())
 	}
 
-	_, err = s.run(testContent, "validate", "tt-local", "--file", "-")
+	_, err = s.run(testContent, "validate", "--file", "-")
 	if err != nil {
 		t.Errorf("valid content failed: %v", err)
 	}
@@ -425,21 +406,21 @@ func TestEnvironment_AbandonTakesThePendingRevisionAndNeedsOne(t *testing.T) {
 
 	var res environmentv1.UpdateEnvironmentResponse
 
-	s.mustRun(&res, testContent, "update", "tt-local", "--file", "-")
+	s.mustRun(&res, testContent, "update", "--file", "-")
 
-	_, err := s.run("", "abandon", "tt-local", "--reason", "testing")
+	_, err := s.run("", "abandon", "--reason", "testing")
 	if err == nil || !strings.Contains(err.Error(), "no pending revision") {
 		t.Fatalf("abandon without a pending revision gave %v", err)
 	}
 
-	s.fake.envs["tt-local"].pending = &environmentv1.Revision{
+	s.fake.env.pending = &environmentv1.Revision{
 		Number: 2,
 		State:  environmentv1.RevisionState_REVISION_STATE_PENDING,
 	}
 
 	var abandoned environmentv1.AbandonRevisionResponse
 
-	s.mustRun(&abandoned, "", "abandon", "tt-local", "--reason", "testing")
+	s.mustRun(&abandoned, "", "abandon", "--reason", "testing")
 
 	if abandoned.GetRevision().GetNumber() != 2 {
 		t.Errorf("abandoned %v, want revision 2", abandoned.GetRevision())
@@ -450,12 +431,21 @@ func TestEnvironment_AbandonTakesThePendingRevisionAndNeedsOne(t *testing.T) {
 	}
 }
 
-func TestEnvironment_CommandsTakeExactlyOneEnvironmentID(t *testing.T) {
+func TestEnvironment_CommandsTakeNoEnvironmentID(t *testing.T) {
 	s := startEnvironmentService(t)
 
-	_, err := s.run("", "get")
-	if err == nil || !strings.Contains(err.Error(), argUsageEnvironment) {
-		t.Fatalf("get without an id gave %v", err)
+	for _, args := range [][]string{
+		{"get", "tt-stage"},
+		{"update", "tt-stage", "--file", "-"},
+		{"validate", "tt-stage", "--file", "-"},
+		{"abandon", "tt-stage", "--reason", "x"},
+		{"publishers", "list", "tt-stage"},
+		{"publishers", "remove", "tt-stage", "--fingerprint", "x"},
+	} {
+		_, err := s.run(testContent, args...)
+		if err == nil || !strings.Contains(err.Error(), "expected no arguments") {
+			t.Errorf("%s with an id gave %v", strings.Join(args, " "), err)
+		}
 	}
 
 	if len(s.scopes) != 0 {
@@ -485,9 +475,22 @@ func TestReadContent_RefusesAnUnknownField(t *testing.T) {
 	}
 }
 
+func TestReadContent_RefusesPerInstallationValues(t *testing.T) {
+	for _, in := range []string{
+		`{"identity": {"name": "x", "label": "stage"}}`,
+		`{"services": {"repository": "https://repository.example"}}`,
+		`{"host": {"observability_collector": "https://faro.example"}}`,
+	} {
+		_, err := readContent("-", strings.NewReader(in))
+		if err == nil {
+			t.Errorf("%s was accepted", in)
+		}
+	}
+}
+
 func TestReadContent_ReadsStandardInputForADash(t *testing.T) {
 	content, err := readContent("-", strings.NewReader(
-		`{"identity": {"name": "x", "language": "sv", "label": "development"},
+		`{"identity": {"name": "x", "language": "sv"},
 		  "plugins": [{"id": "se.ecms.planning"}],
 		  "flags": {"hasDevelopmentBundles": true}}`))
 	if err != nil {
@@ -496,7 +499,7 @@ func TestReadContent_ReadsStandardInputForADash(t *testing.T) {
 
 	want := &environmentv1.EnvironmentContent{
 		Identity: &environmentv1.Identity{
-			Name: "x", Language: "sv", Label: "development",
+			Name: "x", Language: "sv",
 		},
 		Plugins: []*environmentv1.PluginEntry{{Id: "se.ecms.planning"}},
 		Flags:   map[string]bool{"hasDevelopmentBundles": true},

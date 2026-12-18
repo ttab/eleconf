@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -15,14 +14,10 @@ import (
 )
 
 // realisticTree is a copy of TT's configuration repository (ttab/repository-config-tt)
-// in the shape the planner reads: the repository's blocks, the environments'
-// shared blocks in chrome.hcl and stage's own values in tt-stage.env.hcl.
-// Resync it with the repository when the format changes.
+// in the shape the planner reads: the repository's blocks, and the
+// environment's in chrome.hcl. Resync it with the repository when the
+// format changes.
 var realisticTree = filepath.Join("testdata", "repository-config-tt")
-
-// realisticStage is the environment id of stage's file in the copy, itself
-// a placeholder for the id TT's stage environment is created with.
-const realisticStage = "tt-stage"
 
 func readRealisticTree(t *testing.T) *eleconf.Tree {
 	t.Helper()
@@ -77,47 +72,31 @@ func TestRealisticTree_Repository(t *testing.T) {
 	}
 }
 
-func TestRealisticTree_Environments(t *testing.T) {
+func TestRealisticTree_Environment(t *testing.T) {
 	conf := readRealisticTree(t).Config
 
-	ids := conf.EnvironmentIDs()
-	if !slices.Equal(ids, []string{realisticStage}) {
-		t.Fatalf("expected only stage's environment file, got %v", ids)
+	b := conf.Environment
+
+	if b.Identity == nil || b.Core == nil || len(b.Plugins) == 0 ||
+		len(b.Flags) == 0 || len(b.Units) == 0 || b.Host == nil {
+		t.Errorf("expected the identity, core, plugins, flags, units and host, got %+v",
+			b)
 	}
 
-	// The shared blocks: what every environment has in common.
-	shared := conf.Environment
-
-	if shared.Core == nil || len(shared.Plugins) == 0 ||
-		len(shared.Flags) == 0 || len(shared.Units) == 0 {
-		t.Errorf("expected the core, plugins, flags and units in the shared blocks, got %+v",
-			shared)
-	}
-
-	if shared.Identity != nil || shared.Services != nil || shared.Host != nil {
-		t.Error("identity, services and host belong in the environment's own file")
-	}
-
-	c, err := conf.EnvironmentContent(realisticStage)
+	c, err := conf.EnvironmentContent()
 	if err != nil {
-		t.Fatalf("build stage's content: %v", err)
+		t.Fatalf("build the content: %v", err)
 	}
 
-	if c.GetIdentity().GetLabel() != "stage" || c.GetIdentity().GetLanguage() == "" {
+	if c.GetIdentity().GetName() == "" || c.GetIdentity().GetLanguage() == "" {
 		t.Errorf("unexpected identity %v", c.GetIdentity())
 	}
 
-	repo := c.GetServices()["repository"]
-	if !strings.HasPrefix(repo, "https://") {
-		t.Errorf("expected an https repository address, got %q", repo)
-	}
-
 	if c.GetCore().GetVersion() == "" {
-		t.Error("expected stage to get the shared core module")
+		t.Error("expected the core module")
 	}
 
-	if c.GetHost().GetObservabilityCollector() == "" ||
-		c.GetHost().GetUiConfiguration() == "" {
+	if c.GetHost().GetUiConfiguration() == "" {
 		t.Errorf("unexpected host settings %v", c.GetHost())
 	}
 
@@ -188,9 +167,8 @@ func TestRealisticTree_Plan(t *testing.T) {
 		Metrics:   fakeMetrics{},
 	}
 
-	envs := &fakeEnvironments{states: map[string]*eleconf.EnvironmentState{
-		realisticStage: {Exists: true, Revision: 1},
-	}}
+	// An empty deployment: the plan writes revision 1.
+	envs := &fakeEnvironments{}
 
 	src := lockedSource{
 		lock:  tree.Lockfile,
@@ -209,7 +187,7 @@ func TestRealisticTree_Plan(t *testing.T) {
 	}
 
 	p, err := eleconf.NewPlanner(clients, src,
-		eleconf.WithEnvironments(envs)).Plan(t.Context(), tree)
+		eleconf.WithEnvironment(envs)).Plan(t.Context(), tree)
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}
@@ -218,13 +196,18 @@ func TestRealisticTree_Plan(t *testing.T) {
 		t.Error("expected repository changes against an empty repository")
 	}
 
-	if len(p.Environments) != 1 || len(p.NotHeld) != 0 {
-		t.Fatalf("expected stage to be planned, got %d planned and %v not held",
-			len(p.Environments), p.NotHeld)
+	if p.Environment == nil || p.Environment.Change == nil {
+		t.Fatal("expected the environment's first revision to be planned")
+	}
+
+	if op, _ := p.Environment.Change.Describe(); op != eleconf.OpAdd ||
+		p.Environment.Change.Request().GetIfRevision() != 0 {
+		t.Errorf("expected a first revision over 0, got %s over %d",
+			op, p.Environment.Change.Request().GetIfRevision())
 	}
 
 	if len(envs.validated) != 1 {
-		t.Errorf("expected stage's content to be validated once, got %d",
+		t.Errorf("expected the content to be validated once, got %d",
 			len(envs.validated))
 	}
 

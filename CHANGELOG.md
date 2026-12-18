@@ -3,6 +3,52 @@
 All notable changes after v1.0.0 are documented here. Entries are derived from
 the release tags; the linked commits and PRs hold the detail.
 
+## [v1.5.0] - Unreleased
+
+**Breaking (configuration format):** the configuration directory holds only
+what installations share, and is the content of the deployment's one
+environment. `<environment id>.env.hcl` files are gone, and so are the
+`services` attribute, the `environment` block's `label` and the `host`
+block's `observability_collector`; a directory that still has any of them
+fails to read, naming the file and what to change. Move the rest of each
+`.env.hcl` file into an ordinary `.hcl` file, let stage and production
+follow their own branches, and set the label (elephant-environment's
+`--environment-label`), the service addresses and the collector (the
+newsroom client's) in each deployment's configuration. See
+[Moving from v1.4](README.md#moving-from-v14).
+
+**Breaking (`eleconf environment`):** `get`, `update`, `validate`, `abandon`
+and `publishers list|add|remove` take no environment id: `--env` selects the
+installation, which is the environment. `update` loses `--lower`, and
+`eleconf apply` no longer asks a second time for a lowering.
+
+**Breaking (library):** the planner plans one environment.
+`WithEnvironments` is `WithEnvironment`; `Plan.Environments` is one
+`Plan.Environment` (nil when the tree has no environment blocks), and
+`Plan.Unplanned` a bool; `Plan.NotHeld`, `Plan.Lowers`,
+`ErrEnvironmentNotHeld`, `EnvironmentFileSuffix`, `Config.EnvironmentIDs`,
+`Config.EnvironmentFiles`, `EnvironmentState.Exists`, the `ID` of
+`EnvironmentValidation`, `EnvironmentPlan` and `EnvironmentChange`, and
+`EnvironmentChange.Lower` and `Lowers` are removed.
+`Environments.GetEnvironmentState` and `GetEnvironmentChange` take no id,
+and `Config.EnvironmentContent` takes no argument. An environment with no
+revision plans its first, over revision 0, so the first apply on an empty
+deployment writes revision 1. Builds against the single-environment
+`elephant.environment.v1` API.
+
+**Behaviour change (plan digests):** the environment change's serialised
+form no longer carries `"id"`, so every plan's digest changes once.
+
+Changes:
+
+- `eleconf plan` and `eleconf apply` say whether the environment's change
+  starts a new generation, and `apply` whether the revision it wrote is
+  current or registering with collab. Neither prints an environment id or
+  environments the installation does not hold.
+- The planner's environment change warns when it starts a new generation
+  (`EnvironmentChange.NewGeneration`, `Plan.NewGeneration`).
+- `examples/environment` is the one shared file, `chrome.hcl`.
+
 ## [v1.4.0] - 2026-12-17
 
 **Breaking (library):** `HubSchemaClient.GetArtifactAsset` returns a
@@ -50,7 +96,7 @@ Changes:
   none), `validate`, `abandon` and `publishers list|add|remove` for the
   publisher allow-list. Each command asks for only `env_read`,
   `env_validate`, `env_admin` or `env_trust`, and answers in protojson. See
-  [Administering environments](README.md#administering-environments).
+  [Administering the environment](README.md#administering-the-environment).
 - `eleconf plan` shows the installation's stored plan of the config
   source's head, and says when the latest poll saw another head or failed;
   `--branch` plans any pushed branch now. The display is colour-coded as
@@ -87,7 +133,7 @@ Changes:
 - The configuration format gains the environments' blocks: `core`,
   `plugin`, `flags`, `unit`, `environment`, `services` and `host`, shared in
   ordinary files and per environment in `<environment id>.env.hcl`. See
-  [Environments](README.md#environments) and `examples/environment`.
+  [Environments](README.md#the-environment) and `examples/environment`.
 - A configuration is read from an `fs.FS` (`ReadTree`, `NewGitTreeFS`),
   without following symlinks and within limits on file count and size.
   This applies to `eleconf update` and `generation pending` too.

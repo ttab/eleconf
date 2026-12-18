@@ -41,7 +41,7 @@ type ConfigurationChange interface {
 	// a "kind" member, the same bytes for the same change every time. It
 	// covers what the tree says the change writes, never state carried
 	// over from the installation (user targets) or preconditions
-	// (if_revision, lower).
+	// (if_revision).
 	MarshalChange() ([]byte, error)
 	// Execute makes the change through the executor's clients, which act
 	// as whoever executes the plan.
@@ -49,7 +49,7 @@ type ConfigurationChange interface {
 }
 
 // Warner is implemented by changes that have something to warn about, such
-// as an environment change that lowers a plugin.
+// as an environment change that starts a new generation.
 type Warner interface {
 	Warnings() []string
 }

@@ -15,14 +15,13 @@ import (
 )
 
 // EnvironmentBlocks are the environment's blocks and attributes as written
-// in one or more files. User targets and the publisher allow-list are not
-// part of the format, and neither is a lowering: the apply says "lower".
+// in the tree's files. User targets and the publisher allow-list are not
+// part of the format. Neither is anything that differs between
+// installations: service addresses, the observability collector and the
+// label are the deployments' configuration.
 type EnvironmentBlocks struct {
 	// Identity is the "environment" block.
 	Identity *IdentityBlock
-	// Services is the "services" attribute: public service name to public
-	// address.
-	Services map[string]string
 	Core     *CoreBlock
 	Plugins  []PluginBlock
 	// Flags is the "flags" attribute, the base flags.
@@ -33,9 +32,8 @@ type EnvironmentBlocks struct {
 
 // IdentityBlock is the "environment" block.
 type IdentityBlock struct {
-	Name     string `hcl:"name,optional"`
-	Language string `hcl:"language,optional"`
-	Label    string `hcl:"label,optional"`
+	Name     string
+	Language string
 }
 
 // CoreBlock is the "core" block: the mirror core module's version.
@@ -63,8 +61,7 @@ type UnitBlock struct {
 // HostBlock is the "host" block. UIConfiguration is an HCL object, encoded
 // to the JSON text the API holds.
 type HostBlock struct {
-	ObservabilityCollector string    `hcl:"observability_collector,optional"`
-	UIConfiguration        cty.Value `hcl:"ui_configuration,optional"`
+	UIConfiguration cty.Value
 }
 
 // blockMerger collects environment blocks from several files, and refuses a
@@ -101,15 +98,6 @@ func (m *blockMerger) add(file string, b EnvironmentBlocks) error {
 		}
 
 		m.blocks.Identity = b.Identity
-	}
-
-	if b.Services != nil {
-		err := m.claim(file, "services")
-		if err != nil {
-			return err
-		}
-
-		m.blocks.Services = b.Services
 	}
 
 	if b.Core != nil {
@@ -160,48 +148,22 @@ func (m *blockMerger) add(file string, b EnvironmentBlocks) error {
 	return nil
 }
 
-// environmentBlocksFor merges the shared blocks with the environment's own
-// file.
-func (c *Config) environmentBlocksFor(id string) (EnvironmentBlocks, error) {
-	own, ok := c.EnvironmentFiles[id]
-	if !ok {
-		return EnvironmentBlocks{}, fmt.Errorf(
-			"no %s%s file", id, EnvironmentFileSuffix)
-	}
+// HasEnvironment is true when the tree sets any environment block or
+// attribute. A tree that sets none plans no environment.
+func (c *Config) HasEnvironment() bool {
+	b := c.Environment
 
-	m := newBlockMerger()
-
-	if c.environmentOrigin != nil {
-		m.blocks = c.Environment
-		m.blocks.Plugins = slices.Clone(c.Environment.Plugins)
-		m.blocks.Units = slices.Clone(c.Environment.Units)
-		m.origin = maps.Clone(c.environmentOrigin)
-	} else {
-		err := m.add("a shared file", c.Environment)
-		if err != nil {
-			return EnvironmentBlocks{}, err
-		}
-	}
-
-	err := m.add(id+EnvironmentFileSuffix, own)
-	if err != nil {
-		return EnvironmentBlocks{}, err
-	}
-
-	return m.blocks, nil
+	return b.Identity != nil || b.Core != nil || b.Host != nil ||
+		b.Flags != nil || len(b.Plugins) > 0 || len(b.Units) > 0
 }
 
 // EnvironmentContent builds the content the tree says the environment
-// should have: the shared blocks and the environment's own file. It holds
-// no user targets and no pins, and is not normalised.
-func (c *Config) EnvironmentContent(id string) (*environmentv1.EnvironmentContent, error) {
-	b, err := c.environmentBlocksFor(id)
-	if err != nil {
-		return nil, err
-	}
+// should have, from its environment blocks. It holds no user targets and
+// no pins, and is not normalised.
+func (c *Config) EnvironmentContent() (*environmentv1.EnvironmentContent, error) {
+	b := c.Environment
 
 	content := environmentv1.EnvironmentContent{
-		Services: maps.Clone(b.Services),
 		Flags:    maps.Clone(b.Flags),
 		Settings: make(map[string]string),
 	}
@@ -210,7 +172,6 @@ func (c *Config) EnvironmentContent(id string) (*environmentv1.EnvironmentConten
 		content.Identity = &environmentv1.Identity{
 			Name:     b.Identity.Name,
 			Language: b.Identity.Language,
-			Label:    b.Identity.Label,
 		}
 	}
 
@@ -304,8 +265,7 @@ func (c *Config) EnvironmentContent(id string) (*environmentv1.EnvironmentConten
 		}
 
 		content.Host = &environmentv1.HostSettings{
-			UiConfiguration:        ui,
-			ObservabilityCollector: b.Host.ObservabilityCollector,
+			UiConfiguration: ui,
 		}
 	}
 

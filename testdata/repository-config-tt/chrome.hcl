@@ -1,11 +1,17 @@
-# What every environment of this repository's installations has in common:
-# the core module, the plugins with their versions and settings, the base
-# flags and the unit targets. Every environment with a
-# "<environment id>.env.hcl" file in this directory gets these blocks; a
-# block or attribute set here may not be set again in such a file.
+# The environment's content: what every installation following this
+# branch has in common. A deployment of elephant-environment is one
+# environment, and these blocks are its content; stage follows develop and
+# production main. Service addresses, the observability collector and the
+# label differ between installations and are each deployment's
+# configuration, never kept here.
 #
 # The plugin ids, versions, settings, flags and unit subjects below are
 # PLACEHOLDER values standing in for TT's real ones.
+
+environment {
+  name     = "TT"
+  language = "sv-se"
+}
 
 core {
   version = "v1.0.0" # PLACEHOLDER
@@ -42,5 +48,11 @@ unit "core://unit/sport" { # PLACEHOLDER
 
   preferred_handlers = {
     "core/article" = "se.tt.print" # PLACEHOLDER
+  }
+}
+
+host {
+  ui_configuration = {
+    theme = "tt" # PLACEHOLDER
   }
 }

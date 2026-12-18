@@ -5,76 +5,111 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2/hclsimple"
+	"github.com/zclconf/go-cty/cty"
 )
 
 // Config is a configuration tree's HCL, merged across its files: the
-// repository's configuration, and the environments' blocks.
+// repository's configuration, and the environment's blocks. The tree holds
+// only what installations share; a deployment's own values are its
+// configuration, never the tree's.
 type Config struct {
 	Documents  []DocumentConfig
 	SchemaSets []SchemaSet
 	Metric     []MetricKind
 
-	// Environment holds the environment blocks of the ordinary .hcl
-	// files, which every planned environment shares.
+	// Environment holds the environment blocks, merged across the
+	// files: the content of the deployment's one environment.
 	Environment EnvironmentBlocks
-	// EnvironmentFiles holds the blocks of each "<environment id>.env.hcl"
-	// file by environment id. Only the environments named here that the
-	// installation also holds are planned.
-	EnvironmentFiles map[string]EnvironmentBlocks
-
-	// environmentOrigin names the shared file each environment block
-	// came from, for errors.
-	environmentOrigin map[string]string
 }
 
-// EnvironmentIDs answers the ids of the environments the tree has a
-// "<environment id>.env.hcl" file for, sorted.
-func (c *Config) EnvironmentIDs() []string {
-	ids := make([]string, 0, len(c.EnvironmentFiles))
-
-	for id := range c.EnvironmentFiles {
-		ids = append(ids, id)
-	}
-
-	slices.Sort(ids)
-
-	return ids
-}
-
-// fileBody is what one .hcl file may hold. The repository's blocks are only
-// allowed in ordinary files.
+// fileBody is what one .hcl file may hold.
 type fileBody struct {
 	Documents  []DocumentConfig `hcl:"document,block"`
 	SchemaSets []schemaSetBlock `hcl:"schema_set,block"`
 	Metric     []MetricKind     `hcl:"metric,block"`
 
-	Identity *IdentityBlock    `hcl:"environment,block"`
-	Services map[string]string `hcl:"services,optional"`
-	Core     *CoreBlock        `hcl:"core,block"`
-	Plugins  []PluginBlock     `hcl:"plugin,block"`
-	Flags    map[string]bool   `hcl:"flags,optional"`
-	Units    []UnitBlock       `hcl:"unit,block"`
-	Host     *HostBlock        `hcl:"host,block"`
+	Identity *identityBlock  `hcl:"environment,block"`
+	Core     *CoreBlock      `hcl:"core,block"`
+	Plugins  []PluginBlock   `hcl:"plugin,block"`
+	Flags    map[string]bool `hcl:"flags,optional"`
+	Units    []UnitBlock     `hcl:"unit,block"`
+	Host     *hostBlock      `hcl:"host,block"`
+
+	// Services was an environment's public service addresses. It is
+	// decoded only so that a tree that still sets it fails with a
+	// message saying what to change.
+	Services cty.Value `hcl:"services,optional"`
 }
 
-func (b *fileBody) environmentBlocks() EnvironmentBlocks {
-	return EnvironmentBlocks{
-		Identity: b.Identity,
-		Services: b.Services,
-		Core:     b.Core,
-		Plugins:  b.Plugins,
-		Flags:    b.Flags,
-		Units:    b.Units,
-		Host:     b.Host,
+// identityBlock is the "environment" block as written. Label is decoded
+// only to refuse it with a message saying what to change.
+type identityBlock struct {
+	Name     string  `hcl:"name,optional"`
+	Language string  `hcl:"language,optional"`
+	Label    *string `hcl:"label,optional"`
+}
+
+// hostBlock is the "host" block as written. ObservabilityCollector is
+// decoded only to refuse it with a message saying what to change.
+type hostBlock struct {
+	ObservabilityCollector *string   `hcl:"observability_collector,optional"`
+	UIConfiguration        cty.Value `hcl:"ui_configuration,optional"`
+}
+
+// removedFromFormat says what to do about an environment attribute that is
+// per-installation and has left the format.
+const removedFromFormat = "the configuration directory holds only what " +
+	"installations share, and %s is the deployment's configuration now: " +
+	"remove it here, and set it %s"
+
+// environmentBlocks answers the file's environment blocks, refusing what
+// has left the format.
+func (b *fileBody) environmentBlocks(file string) (EnvironmentBlocks, error) {
+	if b.Services.Type() != cty.NilType && !b.Services.IsNull() {
+		return EnvironmentBlocks{}, fmt.Errorf(
+			"%s: \"services\" is no longer supported: "+removedFromFormat,
+			file, "every service address",
+			"in the newsroom client's deployment")
 	}
-}
 
-func (b *fileBody) hasRepositoryBlocks() bool {
-	return len(b.Documents) > 0 || len(b.SchemaSets) > 0 || len(b.Metric) > 0
+	eb := EnvironmentBlocks{
+		Core:    b.Core,
+		Plugins: b.Plugins,
+		Flags:   b.Flags,
+		Units:   b.Units,
+	}
+
+	if b.Identity != nil {
+		if b.Identity.Label != nil {
+			return EnvironmentBlocks{}, fmt.Errorf(
+				"%s: \"label\" in the environment block is no longer supported: "+
+					removedFromFormat,
+				file, "the label",
+				"with elephant-environment's --environment-label")
+		}
+
+		eb.Identity = &IdentityBlock{
+			Name:     b.Identity.Name,
+			Language: b.Identity.Language,
+		}
+	}
+
+	if b.Host != nil {
+		if b.Host.ObservabilityCollector != nil {
+			return EnvironmentBlocks{}, fmt.Errorf(
+				"%s: \"observability_collector\" in the host block is no longer supported: "+
+					removedFromFormat,
+				file, "the observability collector",
+				"in the newsroom client's deployment")
+		}
+
+		eb.Host = &HostBlock{UIConfiguration: b.Host.UIConfiguration}
+	}
+
+	return eb, nil
 }
 
 type DocumentConfig struct {
@@ -206,9 +241,10 @@ type SchemaLock struct {
 // LockFileName is the lockfile's name in a configuration tree.
 const LockFileName = "schema.lock.json"
 
-// EnvironmentFileSuffix ends the name of a file that holds one
-// environment's values: "<environment id>.env.hcl".
-const EnvironmentFileSuffix = ".env.hcl"
+// removedEnvironmentFileSuffix ended the name of a file that held one
+// environment's values, which has left the format. A file named so is
+// refused rather than read as a shared one.
+const removedEnvironmentFileSuffix = ".env.hcl"
 
 func LockFilePath(dir string) string {
 	return filepath.Join(dir, LockFileName)
@@ -221,11 +257,11 @@ func ReadConfigFromDirectory(path string, opts ...TreeOption) (*Config, error) {
 }
 
 // ReadConfig reads and merges the .hcl files at the root of fsys. HCL is
-// evaluated without variables or functions. A file named
-// "<environment id>.env.hcl" holds that environment's values and may hold
-// only environment blocks; every other .hcl file is shared. A symlink, a
-// file over the size limit, or more entries than the file limit fail the
-// read.
+// evaluated without variables or functions. Every file is shared: a block
+// or attribute set in two files is an error, never a merge. A file named
+// "<environment id>.env.hcl", an environment file of an older format, is
+// refused with a message saying what to change. A symlink, a file over the
+// size limit, or more entries than the file limit fail the read.
 func ReadConfig(fsys fs.FS, opts ...TreeOption) (*Config, error) {
 	r := newTreeReader(fsys, opts)
 
@@ -238,17 +274,26 @@ func (r *treeReader) readConfig() (*Config, error) {
 		return nil, err
 	}
 
-	tutti := Config{
-		EnvironmentFiles: make(map[string]EnvironmentBlocks),
-	}
+	var tutti Config
 
-	shared := newBlockMerger()
+	env := newBlockMerger()
 
 	for _, entry := range entries {
 		name := entry.Name()
 
 		if entry.IsDir() || !strings.HasSuffix(name, ".hcl") {
 			continue
+		}
+
+		if strings.HasSuffix(name, removedEnvironmentFileSuffix) {
+			return nil, fmt.Errorf(
+				"%q: environment files (\"<environment id>%s\") are no longer "+
+					"supported, the configuration directory holds only what "+
+					"installations share: move its shared blocks into an "+
+					"ordinary .hcl file, set its label, services and "+
+					"observability_collector in the deployments' configuration "+
+					"instead, and delete the file",
+				name, removedEnvironmentFileSuffix)
 		}
 
 		data, err := r.readFile(name, entry)
@@ -261,33 +306,12 @@ func (r *treeReader) readConfig() (*Config, error) {
 			return nil, fmt.Errorf("parse %q: %w", name, err)
 		}
 
-		id, isEnvFile := strings.CutSuffix(name, EnvironmentFileSuffix)
-		if isEnvFile {
-			if id == "" {
-				return nil, fmt.Errorf(
-					"%q: an environment file is named \"<environment id>%s\"",
-					name, EnvironmentFileSuffix)
-			}
-
-			if c.hasRepositoryBlocks() {
-				return nil, fmt.Errorf(
-					"%q: document, schema_set and metric blocks belong in a shared file, the repository is planned once",
-					name)
-			}
-
-			own := newBlockMerger()
-
-			err := own.add(name, c.environmentBlocks())
-			if err != nil {
-				return nil, err
-			}
-
-			tutti.EnvironmentFiles[id] = own.blocks
-
-			continue
+		blocks, err := c.environmentBlocks(name)
+		if err != nil {
+			return nil, err
 		}
 
-		err = shared.add(name, c.environmentBlocks())
+		err = env.add(name, blocks)
 		if err != nil {
 			return nil, err
 		}
@@ -304,14 +328,11 @@ func (r *treeReader) readConfig() (*Config, error) {
 		tutti.Metric = append(tutti.Metric, c.Metric...)
 	}
 
-	tutti.Environment = shared.blocks
-	tutti.environmentOrigin = shared.origin
+	tutti.Environment = env.blocks
 
-	// A block or attribute set both in a shared file and in an
-	// environment's file, and settings that are not objects, are errors
-	// of that environment alone: EnvironmentContent finds them when the
-	// environment is planned, so that a mistake in one environment's file
-	// does not block reading the tree for another deployment.
+	// Settings that are not objects, and a plugin's settings set in two
+	// places, are found when the content is built (EnvironmentContent),
+	// so that the repository's half of a tree still reads.
 
 	err = checkDocuments(tutti.Documents)
 	if err != nil {

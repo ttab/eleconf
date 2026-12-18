@@ -16,18 +16,21 @@ func TestEnvironmentExample(t *testing.T) {
 		t.Fatalf("read the example: %v", err)
 	}
 
-	ids := conf.EnvironmentIDs()
-	if strings.Join(ids, ",") != "tt-prod,tt-stage" {
-		t.Fatalf("unexpected environments %v", ids)
+	if !conf.HasEnvironment() {
+		t.Fatal("expected the example's environment blocks")
 	}
 
-	c, err := conf.EnvironmentContent("tt-stage")
+	c, err := conf.EnvironmentContent()
 	if err != nil {
 		t.Fatalf("build the content: %v", err)
 	}
 
-	if c.GetIdentity().GetLabel() != "stage" {
-		t.Errorf("expected the stage label, got %q", c.GetIdentity().GetLabel())
+	if c.GetIdentity().GetName() != "TT" || c.GetIdentity().GetLanguage() != "sv-se" {
+		t.Errorf("unexpected identity %v", c.GetIdentity())
+	}
+
+	if c.GetCore().GetVersion() != "v1.4.0" {
+		t.Errorf("unexpected core %v", c.GetCore())
 	}
 
 	if got := c.GetSettings()["se.tt.print"]; got != `{"default_layout":"broadsheet"}` {
@@ -58,15 +61,6 @@ func TestEnvironmentExample(t *testing.T) {
 		!unit.GetFlags()["live-scores"] {
 		t.Errorf("unexpected unit target %v", unit)
 	}
-
-	prod, err := conf.EnvironmentContent("tt-prod")
-	if err != nil {
-		t.Fatalf("build the prod content: %v", err)
-	}
-
-	if prod.GetServices()["repository"] == c.GetServices()["repository"] {
-		t.Error("stage and prod share a repository address")
-	}
 }
 
 func TestEnvironmentFormat_Errors(t *testing.T) {
@@ -74,39 +68,30 @@ func TestEnvironmentFormat_Errors(t *testing.T) {
 		files map[string]string
 		want  string
 	}{
-		"shared and own": {
+		"two files": {
 			files: map[string]string{
-				"shared.hcl":      `flags = { "a" = true }`,
-				"stage.env.hcl":   `flags = { "b" = true }`,
-				"unrelated.hcl":   `metric "m" {}`,
-				"prod.env.hcl":    `services = {}`,
-				"another.env.hcl": `core { version = "v1.0.0" }`,
+				"a.hcl": `flags = { "a" = true }`,
+				"b.hcl": `flags = { "b" = true }`,
 			},
-			want: `flags is set both in "shared.hcl" and in "stage.env.hcl"`,
+			want: `flags is set both in "a.hcl" and in "b.hcl"`,
 		},
-		"two shared files": {
+		"a plugin in two files": {
 			files: map[string]string{
 				"a.hcl": `plugin "se.a" { version = "v1.0.0" }`,
 				"b.hcl": `plugin "se.a" { version = "v1.0.1" }`,
 			},
 			want: `plugin "se.a" is set both in "a.hcl" and in "b.hcl"`,
 		},
-		"repository block in an environment file": {
-			files: map[string]string{
-				"stage.env.hcl": `metric "m" {}`,
-			},
-			want: "belong in a shared file",
-		},
 		"settings not an object": {
 			files: map[string]string{
-				"stage.env.hcl": `plugin "se.a" { settings = "text" }`,
+				"chrome.hcl": `plugin "se.a" { settings = "text" }`,
 			},
 			want: "must be an object",
 		},
 		"settings twice": {
 			files: map[string]string{
 				"shared.hcl": `plugin "se.a" { settings = { a = 1 } }`,
-				"stage.env.hcl": `unit "core://unit/x" {
+				"units.hcl": `unit "core://unit/x" {
   plugin "se.a" {
     version  = "v1.0.0"
     settings = { b = 2 }
@@ -133,51 +118,98 @@ func TestEnvironmentFormat_Errors(t *testing.T) {
 	}
 }
 
-// readAndBuild reads a tree and builds every environment's content, which
-// is where an environment's own errors are found.
+// TestEnvironmentFormat_Removed checks that what left the format fails to
+// read, saying what to change, rather than being ignored or failing with
+// HCL's "Unsupported argument".
+func TestEnvironmentFormat_Removed(t *testing.T) {
+	cases := map[string]struct {
+		files map[string]string
+		want  []string
+	}{
+		"an environment file": {
+			files: map[string]string{
+				"chrome.hcl":       `flags = { "a" = true }`,
+				"tt-stage.env.hcl": `environment { name = "TT" }`,
+			},
+			want: []string{
+				`"tt-stage.env.hcl"`, "no longer supported",
+				"ordinary .hcl file", "delete the file",
+			},
+		},
+		"services": {
+			files: map[string]string{
+				"chrome.hcl": `services = { repository = "https://repository.example" }`,
+			},
+			want: []string{
+				`chrome.hcl: "services" is no longer supported`,
+				"remove it here",
+				"newsroom client's deployment",
+			},
+		},
+		"the label": {
+			files: map[string]string{
+				"chrome.hcl": `environment {
+  name  = "TT"
+  label = "stage"
+}`,
+			},
+			want: []string{
+				`"label" in the environment block is no longer supported`,
+				"--environment-label",
+			},
+		},
+		"the observability collector": {
+			files: map[string]string{
+				"chrome.hcl": `host {
+  observability_collector = "https://faro.example/collect"
+}`,
+			},
+			want: []string{
+				`"observability_collector" in the host block is no longer supported`,
+				"newsroom client's deployment",
+			},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+
+			for f, src := range tc.files {
+				writeHCL(t, dir, f, src)
+			}
+
+			_, err := eleconf.ReadConfigFromDirectory(dir)
+			if err == nil {
+				t.Fatal("expected the read to fail")
+			}
+
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("expected the error to contain %q, got: %v",
+						want, err)
+				}
+			}
+		})
+	}
+}
+
+// readAndBuild reads a tree and builds the environment's content, which is
+// where a plugin's settings are checked.
 func readAndBuild(dir string) error {
 	conf, err := eleconf.ReadConfigFromDirectory(dir)
 	if err != nil {
 		return err
 	}
 
-	for _, id := range conf.EnvironmentIDs() {
-		_, err := conf.EnvironmentContent(id)
-		if err != nil {
-			return err
-		}
-	}
+	_, err = conf.EnvironmentContent()
 
-	return nil
-}
-
-func TestEnvironmentFormat_OtherEnvironmentErrorDoesNotBlock(t *testing.T) {
-	dir := t.TempDir()
-	writeHCL(t, dir, "shared.hcl", `flags = { "a" = true }
-metric "m" {}`)
-	writeHCL(t, dir, "stage.env.hcl", `services = { repository = "https://stage.example" }`)
-	// A mistake in production's file: flags are already shared.
-	writeHCL(t, dir, "prod.env.hcl", `flags = { "b" = true }`)
-
-	conf, err := eleconf.ReadConfigFromDirectory(dir)
-	if err != nil {
-		t.Fatalf("a mistake in another environment's file blocked the read: %v", err)
-	}
-
-	_, err = conf.EnvironmentContent("stage")
-	if err != nil {
-		t.Fatalf("build stage: %v", err)
-	}
-
-	_, err = conf.EnvironmentContent("prod")
-	if err == nil {
-		t.Fatal("expected prod's duplicate to be an error when it is built")
-	}
+	return err
 }
 
 func TestEnvironmentFormat_ExactNumbers(t *testing.T) {
 	dir := t.TempDir()
-	writeHCL(t, dir, "stage.env.hcl", `plugin "se.a" {
+	writeHCL(t, dir, "chrome.hcl", `plugin "se.a" {
   version  = "v1.0.0"
   settings = {
     id    = 12345678901234567891
@@ -191,7 +223,7 @@ func TestEnvironmentFormat_ExactNumbers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c, err := conf.EnvironmentContent("stage")
+	c, err := conf.EnvironmentContent()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,30 +231,5 @@ func TestEnvironmentFormat_ExactNumbers(t *testing.T) {
 	want := `{"big":1e400,"id":12345678901234567891,"ratio":0.25}`
 	if got := c.GetSettings()["se.a"]; got != want {
 		t.Errorf("expected %s, got %s", want, got)
-	}
-}
-
-func TestEnvironmentFormat_OtherEnvironmentFilesSkipped(t *testing.T) {
-	dir := t.TempDir()
-	writeHCL(t, dir, "stage.env.hcl", `services = { repository = "https://stage.example" }`)
-	writeHCL(t, dir, "prod.env.hcl", `services = { repository = "https://prod.example" }`)
-
-	conf, err := eleconf.ReadConfigFromDirectory(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	c, err := conf.EnvironmentContent("stage")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if c.GetServices()["repository"] != "https://stage.example" {
-		t.Fatalf("got the wrong environment's services: %v", c.GetServices())
-	}
-
-	_, err = conf.EnvironmentContent("dev")
-	if err == nil {
-		t.Fatal("expected an error for an environment without a file")
 	}
 }

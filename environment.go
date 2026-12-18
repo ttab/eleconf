@@ -16,14 +16,15 @@ import (
 )
 
 // Environments is the environment half of an installation as the planner
-// reads it. elephant-environment implements it over its own store, so that
-// the current content, normalisation and validation are the service's own
-// and the library never imports its internals.
+// reads it: the deployment's one environment. elephant-environment
+// implements it over its own store, so that the current content,
+// normalisation and validation are the service's own and the library never
+// imports its internals.
 type Environments interface {
 	// GetEnvironmentState answers what the environment holds now. An
-	// environment that does not exist answers Exists false, not an
-	// error, and is not planned (see Plan.NotHeld).
-	GetEnvironmentState(ctx context.Context, id string) (*EnvironmentState, error)
+	// environment with no revision yet answers a state with Revision 0
+	// and no Content, which plans its first revision.
+	GetEnvironmentState(ctx context.Context) (*EnvironmentState, error)
 	// NormaliseEnvironment answers content in the form a revision stores
 	// it: pins cleared, versions in canonical form, lists in a stable
 	// order. It must not change its argument.
@@ -40,7 +41,6 @@ type Environments interface {
 // EnvironmentState is an environment's current state as the planner needs
 // it.
 type EnvironmentState struct {
-	Exists bool
 	// Revision is the current revision's number, 0 when none is current.
 	Revision int64
 	// Content is the current revision's content, nil when none is
@@ -54,7 +54,6 @@ type EnvironmentState struct {
 
 // EnvironmentValidation is what the planner asks validation about.
 type EnvironmentValidation struct {
-	ID string
 	// Content is the whole content a write would supply: the tree's
 	// content with the current user targets carried over, normalised.
 	Content *environmentv1.EnvironmentContent
@@ -100,9 +99,8 @@ func (w connectWriter) UpdateEnvironment(
 	return res.Msg, nil
 }
 
-// EnvironmentPlan is what the plan says about one environment.
+// EnvironmentPlan is what the plan says about the environment.
 type EnvironmentPlan struct {
-	ID    string
 	State EnvironmentState
 	// Change is nil when the environment already holds what the tree
 	// says.
@@ -133,46 +131,33 @@ func (p *EnvironmentPlan) UserTargetProblems() []*environmentv1.Problem {
 }
 
 // ErrInvalidEnvironment is the cause of a plan that failed because the
-// tree's blocks for an environment do not make its content: a block or
-// attribute set in two files, or a value of the wrong shape. A commit
-// fixes it, unlike a failure to read the installation's state.
+// tree's environment blocks do not make its content: a value of the wrong
+// shape, or a plugin's settings set in two places. A commit fixes it,
+// unlike a failure to read the installation's state.
 var ErrInvalidEnvironment = errors.New("the tree does not make the environment's content")
 
-// ErrEnvironmentNotHeld is answered by GetEnvironmentChange for an
-// environment the installation does not hold. A plan never creates an
-// environment: it is created first, through the API, and the tree's file
-// then plans its revisions.
-var ErrEnvironmentNotHeld = errors.New("the installation does not hold the environment")
-
-// GetEnvironmentChange plans one environment: what the tree says it should
+// GetEnvironmentChange plans the environment: what the tree says it should
 // hold compared with what it holds, and validation's answer for the
-// result. schemas is the schema set the plan would leave active. It
-// answers ErrEnvironmentNotHeld, before building the content, when the
-// environment does not exist, so that another deployment's file is
-// neither planned nor checked.
+// result. schemas is the schema set the plan would leave active. An
+// environment with no revision yet plans its first revision, written over
+// revision 0.
 func GetEnvironmentChange(
 	ctx context.Context,
 	envs Environments,
 	conf *Config,
-	id string,
 	schemas []LoadedSchema,
 ) (*EnvironmentPlan, error) {
-	state, err := envs.GetEnvironmentState(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("read the current state: %w", err)
-	}
-
-	if !state.Exists {
-		return nil, ErrEnvironmentNotHeld
-	}
-
-	built, err := conf.EnvironmentContent(id)
+	built, err := conf.EnvironmentContent()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidEnvironment, err)
 	}
 
+	state, err := envs.GetEnvironmentState(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the current state: %w", err)
+	}
+
 	plan := EnvironmentPlan{
-		ID:    id,
 		State: *state,
 	}
 
@@ -199,7 +184,6 @@ func GetEnvironmentChange(
 	}
 
 	validation, err := envs.ValidateEnvironment(ctx, EnvironmentValidation{
-		ID:      id,
 		Content: toValidate,
 		Schemas: schemas,
 	})
@@ -219,7 +203,6 @@ func GetEnvironmentChange(
 	}
 
 	plan.Change = &EnvironmentChange{
-		ID:           id,
 		Operation:    op,
 		IfRevision:   state.Revision,
 		Pending:      state.Pending,
@@ -235,10 +218,9 @@ func GetEnvironmentChange(
 
 var _ ConfigurationChange = &EnvironmentChange{}
 
-// EnvironmentChange is one environment's new revision: the tree's content
+// EnvironmentChange is the environment's new revision: the tree's content
 // with the current user targets carried over, written as UpdateEnvironment.
 type EnvironmentChange struct {
-	ID        string
 	Operation ChangeOp
 	// IfRevision is the current revision the write is made over.
 	IfRevision int64
@@ -256,37 +238,33 @@ type EnvironmentChange struct {
 	// RestoredFrom is set when the current revision was made by
 	// Restore, which this change undoes.
 	RestoredFrom int64
-	// Lower is sent with the write. The tree never says it: the applier
-	// sets it when the person confirmed a lowering (see Lowers).
-	Lower bool
 }
 
-// Lowers is true when the write lowers a part or the core, and so needs
-// Lower set.
-func (e *EnvironmentChange) Lowers() bool {
-	return e.Validation.GetLowers()
+// NewGeneration is true when validation says the write starts a new
+// generation: the environment's configuration changes, and every open
+// document restarts on first contact.
+func (e *EnvironmentChange) NewGeneration() bool {
+	return e.Validation.GetNewGeneration()
 }
 
 // Request answers the UpdateEnvironment request the change makes.
 func (e *EnvironmentChange) Request() *environmentv1.UpdateEnvironmentRequest {
 	return &environmentv1.UpdateEnvironmentRequest{
-		Id:         e.ID,
 		IfRevision: e.IfRevision,
 		Content:    withTargets(e.Wanted, e.UserTargets),
-		Lower:      e.Lower,
 	}
 }
 
 // Describe implements ConfigurationChange.
 func (e *EnvironmentChange) Describe() (ChangeOp, string) {
 	if e.Operation == OpAdd {
-		return OpAdd, fmt.Sprintf("create environment %q:\n%s",
-			e.ID, contentDiff(nil, e.Wanted))
+		return OpAdd, fmt.Sprintf("the environment's first revision:\n%s",
+			contentDiff(nil, e.Wanted))
 	}
 
 	return OpUpdate, fmt.Sprintf(
-		"update environment %q over revision %d:\n%s",
-		e.ID, e.IfRevision, contentDiff(e.Current, e.Wanted))
+		"update the environment over revision %d:\n%s",
+		e.IfRevision, contentDiff(e.Current, e.Wanted))
 }
 
 // Warnings implements Warner.
@@ -305,14 +283,9 @@ func (e *EnvironmentChange) Warnings() []string {
 			e.IfRevision, e.RestoredFrom))
 	}
 
-	for _, l := range e.Validation.GetLowerings() {
-		to := l.GetToVersion()
-		if to == "" {
-			to = "removed"
-		}
-
-		w = append(w, fmt.Sprintf("lowers %s: %s => %s",
-			l.GetName(), l.GetFromVersion(), to))
+	if e.NewGeneration() {
+		w = append(w, "starts a new generation: every open document "+
+			"restarts on first contact, and active users move onto it")
 	}
 
 	for _, p := range e.Validation.GetProblems() {
@@ -339,9 +312,8 @@ func (e *EnvironmentChange) Scopes() []string {
 	return []string{ScopeEnvAdmin}
 }
 
-// MarshalChange implements ConfigurationChange. It covers the environment
-// id and the tree's content, never the carried-over user targets,
-// if_revision or lower.
+// MarshalChange implements ConfigurationChange. It covers the tree's
+// content, never the carried-over user targets or if_revision.
 func (e *EnvironmentChange) MarshalChange() ([]byte, error) {
 	content, err := canonicalContent(e.Wanted)
 	if err != nil {
@@ -350,9 +322,8 @@ func (e *EnvironmentChange) MarshalChange() ([]byte, error) {
 
 	return marshalChange("environment", struct {
 		Op      ChangeOp        `json:"op"`
-		ID      string          `json:"id"`
 		Content json.RawMessage `json:"content"`
-	}{e.Operation, e.ID, content})
+	}{e.Operation, content})
 }
 
 // Execute implements ConfigurationChange.
@@ -364,7 +335,7 @@ func (e *EnvironmentChange) Execute(ctx context.Context, c Executor) error {
 
 	_, err := w.UpdateEnvironment(ctx, e.Request())
 	if err != nil {
-		return fmt.Errorf("update environment %q: %w", e.ID, err)
+		return fmt.Errorf("update the environment: %w", err)
 	}
 
 	return nil

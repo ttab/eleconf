@@ -27,8 +27,6 @@ const (
 	scopeEnvTrust    = "env_trust"
 )
 
-const argUsageEnvironment = "<environment id>"
-
 // environmentClients are elephant-environment's environment APIs.
 type environmentClients struct {
 	Environments environmentv1connect.EnvironmentsServiceClient
@@ -58,9 +56,11 @@ func dialEnvironment(
 	}, nil
 }
 
-// environmentCommand is "eleconf environment": reading an environment in
-// elephant-environment, writing its revisions directly and keeping its
-// publisher allow-list. Every command answers in protojson.
+// environmentCommand is "eleconf environment": reading the installation's
+// environment in elephant-environment, writing its revisions directly and
+// keeping its publisher allow-list. A deployment of elephant-environment is
+// one environment, so no command names one: --env picks the installation.
+// Every command answers in protojson.
 func environmentCommand(
 	envFlag cli.Flag, dial environmentDialer, stdin io.Reader, out io.Writer,
 ) *cli.Command {
@@ -73,14 +73,16 @@ func environmentCommand(
 	}
 
 	envAction := func(
-		fn func(context.Context, *cli.Command, string) (proto.Message, error),
+		fn func(context.Context, *cli.Command) (proto.Message, error),
 	) cli.ActionFunc {
 		return func(ctx context.Context, cmd *cli.Command) error {
-			if cmd.Args().Len() != 1 {
-				return fmt.Errorf("expected one argument, %s", argUsageEnvironment)
+			if cmd.Args().Len() != 0 {
+				return fmt.Errorf(
+					"expected no arguments, got %q: the installation is the "+
+						"environment, and --env picks it", cmd.Args().Slice())
 			}
 
-			m, err := fn(ctx, cmd, cmd.Args().First())
+			m, err := fn(ctx, cmd)
 			if m != nil {
 				werr := writeMessage(out, m)
 				if werr != nil {
@@ -96,15 +98,16 @@ func environmentCommand(
 
 	return &cli.Command{
 		Name:  "environment",
-		Usage: "Read and administer environments in elephant-environment",
-		Description: "Read an environment, write its revisions and keep its " +
-			"publisher allow-list through elephant-environment's API. Each " +
-			"command asks for only the scope it needs.",
+		Usage: "Read and administer the installation's environment in elephant-environment",
+		Description: "Read the installation's environment, write its " +
+			"revisions and keep its publisher allow-list through " +
+			"elephant-environment's API. A deployment of elephant-environment " +
+			"is one environment, which --env picks. Each command asks for " +
+			"only the scope it needs.",
 		Commands: []*cli.Command{
 			{
-				Name:      "get",
-				Usage:     "Show the current and pending revision, publishers and alerts",
-				ArgsUsage: argUsageEnvironment,
+				Name:  "get",
+				Usage: "Show the label, the current and pending revision with their generations, the publishers and alerts",
 				Flags: append([]cli.Flag{
 					&cli.BoolFlag{
 						Name:  "content",
@@ -114,45 +117,37 @@ func environmentCommand(
 				Action: envAction(e.get),
 			},
 			{
-				Name:      "update",
-				Usage:     "Write a new revision, creating the environment if it has none",
-				ArgsUsage: argUsageEnvironment,
+				Name:  "update",
+				Usage: "Write a new revision, the first if the environment has none",
 				Flags: append([]cli.Flag{
 					fileFlag,
 					&cli.Int64Flag{
 						Name: "if-revision",
-						Usage: "The current revision the write is made over, 0 to " +
-							"create; read from the service when not given",
-					},
-					&cli.BoolFlag{
-						Name:  "lower",
-						Usage: "Allow a revision that lowers a part or the core",
+						Usage: "The current revision the write is made over, 0 for " +
+							"the first; read from the service when not given",
 					},
 				}, authFlags(envFlag)...),
 				Action: envAction(e.update),
 			},
 			{
-				Name:      "validate",
-				Usage:     "Validate content without writing it",
-				ArgsUsage: argUsageEnvironment,
-				Flags:     append([]cli.Flag{fileFlag}, authFlags(envFlag)...),
-				Action:    envAction(e.validate),
+				Name:   "validate",
+				Usage:  "Validate content without writing it",
+				Flags:  append([]cli.Flag{fileFlag}, authFlags(envFlag)...),
+				Action: envAction(e.validate),
 			},
 			{
 				Name:  "publishers",
-				Usage: "The allow-list of keys whose signed plugins an environment accepts",
+				Usage: "The allow-list of keys whose signed plugins the environment accepts",
 				Commands: []*cli.Command{
 					{
-						Name:      "list",
-						Usage:     "List the publishers and the allow-list's log",
-						ArgsUsage: argUsageEnvironment,
-						Flags:     authFlags(envFlag),
-						Action:    envAction(e.publishersList),
+						Name:   "list",
+						Usage:  "List the publishers and the allow-list's log",
+						Flags:  authFlags(envFlag),
+						Action: envAction(e.publishersList),
 					},
 					{
-						Name:      "add",
-						Usage:     "Add a publishing key",
-						ArgsUsage: argUsageEnvironment,
+						Name:  "add",
+						Usage: "Add a publishing key",
 						Flags: append([]cli.Flag{
 							&cli.StringFlag{
 								Name: "key",
@@ -174,9 +169,8 @@ func environmentCommand(
 						Action: envAction(e.publishersAdd),
 					},
 					{
-						Name:      "remove",
-						Usage:     "Remove a publishing key, at once",
-						ArgsUsage: argUsageEnvironment,
+						Name:  "remove",
+						Usage: "Remove a publishing key, at once",
 						Flags: append([]cli.Flag{
 							&cli.StringFlag{
 								Name:     "fingerprint",
@@ -189,9 +183,8 @@ func environmentCommand(
 				},
 			},
 			{
-				Name:      "abandon",
-				Usage:     "Give up on the pending revision",
-				ArgsUsage: argUsageEnvironment,
+				Name:  "abandon",
+				Usage: "Give up on the pending revision",
 				Flags: append([]cli.Flag{
 					&cli.Int64Flag{
 						Name: "revision",
@@ -216,7 +209,7 @@ type environmentCommands struct {
 }
 
 func (e environmentCommands) get(
-	ctx context.Context, cmd *cli.Command, id string,
+	ctx context.Context, cmd *cli.Command,
 ) (proto.Message, error) {
 	cl, err := e.dial(ctx, cmd, scopeEnvRead)
 	if err != nil {
@@ -224,7 +217,7 @@ func (e environmentCommands) get(
 	}
 
 	res, err := cl.Environments.GetEnvironment(ctx, connect.NewRequest(
-		&environmentv1.GetEnvironmentRequest{Id: id}))
+		&environmentv1.GetEnvironmentRequest{}))
 	if err != nil {
 		return nil, serviceError("get the environment", err)
 	}
@@ -235,14 +228,14 @@ func (e environmentCommands) get(
 
 	current := res.Msg.GetCurrent()
 	if current == nil {
-		return nil, fmt.Errorf("%s has no current revision", id)
+		return nil, errors.New("the environment has no current revision")
 	}
 
 	return current.GetContent(), nil
 }
 
 func (e environmentCommands) update(
-	ctx context.Context, cmd *cli.Command, id string,
+	ctx context.Context, cmd *cli.Command,
 ) (proto.Message, error) {
 	content, err := readContent(cmd.String("file"), e.stdin)
 	if err != nil {
@@ -257,7 +250,7 @@ func (e environmentCommands) update(
 	ifRevision := cmd.Int64("if-revision")
 
 	if !cmd.IsSet("if-revision") {
-		ifRevision, err = currentRevision(ctx, cl, id)
+		ifRevision, err = currentRevision(ctx, cl)
 		if err != nil {
 			return nil, err
 		}
@@ -265,10 +258,8 @@ func (e environmentCommands) update(
 
 	res, err := cl.Admin.UpdateEnvironment(ctx, connect.NewRequest(
 		&environmentv1.UpdateEnvironmentRequest{
-			Id:         id,
 			IfRevision: ifRevision,
 			Content:    content,
-			Lower:      cmd.Bool("lower"),
 		}))
 	if err != nil {
 		return nil, serviceError("update the environment", err)
@@ -278,16 +269,12 @@ func (e environmentCommands) update(
 }
 
 // currentRevision answers the number of the current revision, or 0 for an
-// environment that does not exist yet, so that the write creates it.
+// environment with no revision yet, so that the write is the first.
 func currentRevision(
-	ctx context.Context, cl *environmentClients, id string,
+	ctx context.Context, cl *environmentClients,
 ) (int64, error) {
 	res, err := cl.Environments.GetEnvironment(ctx, connect.NewRequest(
-		&environmentv1.GetEnvironmentRequest{Id: id}))
-	if connect.CodeOf(err) == connect.CodeNotFound {
-		return 0, nil
-	}
-
+		&environmentv1.GetEnvironmentRequest{}))
 	if err != nil {
 		return 0, serviceError("read the current revision", err)
 	}
@@ -296,7 +283,7 @@ func currentRevision(
 }
 
 func (e environmentCommands) validate(
-	ctx context.Context, cmd *cli.Command, id string,
+	ctx context.Context, cmd *cli.Command,
 ) (proto.Message, error) {
 	content, err := readContent(cmd.String("file"), e.stdin)
 	if err != nil {
@@ -310,7 +297,6 @@ func (e environmentCommands) validate(
 
 	res, err := cl.Admin.ValidateEnvironment(ctx, connect.NewRequest(
 		&environmentv1.ValidateEnvironmentRequest{
-			Id:      id,
 			Content: content,
 		}))
 	if err != nil {
@@ -325,7 +311,7 @@ func (e environmentCommands) validate(
 }
 
 func (e environmentCommands) publishersList(
-	ctx context.Context, cmd *cli.Command, id string,
+	ctx context.Context, cmd *cli.Command,
 ) (proto.Message, error) {
 	cl, err := e.dial(ctx, cmd, scopeEnvTrust)
 	if err != nil {
@@ -333,7 +319,7 @@ func (e environmentCommands) publishersList(
 	}
 
 	res, err := cl.Admin.ListPublishers(ctx, connect.NewRequest(
-		&environmentv1.ListPublishersRequest{Id: id}))
+		&environmentv1.ListPublishersRequest{}))
 	if err != nil {
 		return nil, serviceError("list the publishers", err)
 	}
@@ -342,7 +328,7 @@ func (e environmentCommands) publishersList(
 }
 
 func (e environmentCommands) publishersAdd(
-	ctx context.Context, cmd *cli.Command, id string,
+	ctx context.Context, cmd *cli.Command,
 ) (proto.Message, error) {
 	key, err := decodePublicKey(cmd.String("key"))
 	if err != nil {
@@ -356,7 +342,6 @@ func (e environmentCommands) publishersAdd(
 
 	res, err := cl.Admin.AddPublisher(ctx, connect.NewRequest(
 		&environmentv1.AddPublisherRequest{
-			Id:          id,
 			PublicKey:   key,
 			Label:       cmd.String("label"),
 			Fingerprint: cmd.String("fingerprint"),
@@ -369,7 +354,7 @@ func (e environmentCommands) publishersAdd(
 }
 
 func (e environmentCommands) publishersRemove(
-	ctx context.Context, cmd *cli.Command, id string,
+	ctx context.Context, cmd *cli.Command,
 ) (proto.Message, error) {
 	cl, err := e.dial(ctx, cmd, scopeEnvTrust)
 	if err != nil {
@@ -378,7 +363,6 @@ func (e environmentCommands) publishersRemove(
 
 	res, err := cl.Admin.RemovePublisher(ctx, connect.NewRequest(
 		&environmentv1.RemovePublisherRequest{
-			Id:          id,
 			Fingerprint: cmd.String("fingerprint"),
 		}))
 	if err != nil {
@@ -389,7 +373,7 @@ func (e environmentCommands) publishersRemove(
 }
 
 func (e environmentCommands) abandon(
-	ctx context.Context, cmd *cli.Command, id string,
+	ctx context.Context, cmd *cli.Command,
 ) (proto.Message, error) {
 	cl, err := e.dial(ctx, cmd, eleconf.ScopeEnvAdmin)
 	if err != nil {
@@ -400,13 +384,13 @@ func (e environmentCommands) abandon(
 
 	if !cmd.IsSet("revision") {
 		res, err := cl.Environments.GetEnvironment(ctx, connect.NewRequest(
-			&environmentv1.GetEnvironmentRequest{Id: id}))
+			&environmentv1.GetEnvironmentRequest{}))
 		if err != nil {
 			return nil, serviceError("read the pending revision", err)
 		}
 
 		if res.Msg.GetPending() == nil {
-			return nil, fmt.Errorf("%s has no pending revision", id)
+			return nil, errors.New("the environment has no pending revision")
 		}
 
 		revision = res.Msg.GetPending().GetNumber()
@@ -414,7 +398,6 @@ func (e environmentCommands) abandon(
 
 	res, err := cl.Admin.AbandonRevision(ctx, connect.NewRequest(
 		&environmentv1.AbandonRevisionRequest{
-			Id:       id,
 			Revision: revision,
 			Reason:   cmd.String("reason"),
 		}))

@@ -162,7 +162,7 @@ func TestGitTreeFS(t *testing.T) {
 	tree := commitTree(t, map[string]string{
 		"README.md":                     "not configuration",
 		"config/schemas.hcl":            `metric "a" {}`,
-		"config/tt-stage.env.hcl":       `flags = { "x" = true }`,
+		"config/chrome.hcl":             `flags = { "x" = true }`,
 		"config/exemplars/a/one.json":   `{"uri":"core://exemplar/1","type":"core/article"}`,
 		"config/exemplars/notjson.text": "ignored",
 	}, nil)
@@ -181,8 +181,9 @@ func TestGitTreeFS(t *testing.T) {
 		t.Errorf("expected one metric, got %d", len(got.Config.Metric))
 	}
 
-	if ids := got.Config.EnvironmentIDs(); len(ids) != 1 || ids[0] != "tt-stage" {
-		t.Errorf("expected the tt-stage environment, got %v", ids)
+	if !got.Config.Environment.Flags["x"] {
+		t.Errorf("expected the environment's flags, got %v",
+			got.Config.Environment.Flags)
 	}
 
 	if len(got.Exemplars) != 1 || got.Exemplars[0].Lock.Name != "core://exemplar/1" {

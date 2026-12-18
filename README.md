@@ -1,6 +1,6 @@
 # Eleconf
 
-Tool for the configuration of an Elephant installation: the [Elephant repository](https://github.com/ttab/elephant-repository)'s, and the newsroom client's environments, which [elephant-environment](https://github.com/ttab/elephant-environment) holds.
+Tool for the configuration of an Elephant installation: the [Elephant repository](https://github.com/ttab/elephant-repository)'s, and the newsroom client's environment, which [elephant-environment](https://github.com/ttab/elephant-environment) holds.
 
 The configuration is kept in a git repository the organisation owns, such as ttab/repository-config-tt. The installation's elephant-environment registers it as its config source, plans every commit of its branch, and applies the head's plan when a person asks it to. eleconf is a client of that: it shows the installation's plan and asks it to apply, as you. It also refreshes the schema lockfile in a working copy before a commit, and registers a pending schema generation.
 
@@ -103,13 +103,20 @@ metric "charcount" {
 
 `aggregation` can be "replace" or "increment", defaults to "replace".
 
-### Environments
+### The environment
 
-The same directory can hold the configuration of the newsroom client's environments, which elephant-environment holds: plugins with versions and settings, flags, unit targets, services, host settings and the core module. elephant-environment plans them with the repository's configuration, and `eleconf apply` applies both. See `examples/environment` for a complete example.
+The same directory holds the configuration of the newsroom client's environment, which elephant-environment holds: the identity, the core module, plugins with versions and settings, flags, unit targets and the host's UI configuration. A deployment of elephant-environment is one environment, and plans these blocks with the repository's configuration as that environment's content; `eleconf apply` applies both. See `examples/environment` for a complete example.
 
-Blocks in ordinary `.hcl` files are shared by every environment. A file named `<environment id>.env.hcl` holds the values of that environment only; every other `*.env.hcl` file is skipped for it. A deployment plans only the environments that have such a file and that it holds: a branch can carry every environment's file, and the files of environments the deployment does not hold are neither planned nor checked, and never create an environment. An environment is created through elephant-environment's API first, with `eleconf environment update` (see [Administering environments](#administering-environments)), and its file then plans its revisions. An environment file may hold only environment blocks. A block or attribute set both in a shared file and in the environment's file, or in two files, is an error, never a merge; it is reported when that environment is planned, so a mistake in one environment's file does not block another's.
+The directory holds only what installations share. Stage follows one branch and production another (`develop` and `main` in TT's repository), each deployment's config source names its branch, and promotion is a merge. What differs between installations is not in the directory: service addresses and the observability collector are the newsroom client's deployment configuration, and the label (development, stage or production) is elephant-environment's `--environment-label`.
+
+Every `.hcl` file is shared, and the blocks may be spread over several files. A block or attribute set in two files is an error, never a merge. A directory with no environment blocks at all plans no environment. An installation with no revision yet plans its first: the first apply writes revision 1.
 
 ``` hcl
+environment {
+  name     = "TT"
+  language = "sv-se"
+}
+
 core {
   version = "v1.4.0"
 }
@@ -146,36 +153,23 @@ unit "core://unit/sport" {
     "core/article" = "se.tt.print"
   }
 }
-```
-
-And in `tt-stage.env.hcl`:
-
-``` hcl
-environment {
-  name     = "TT"
-  language = "sv-se"
-  label    = "stage"
-}
-
-services = {
-  repository = "https://repository.api.stage.tt.se"
-}
 
 host {
-  observability_collector = "https://faro.stage.tt.se/collect"
   ui_configuration = {
     theme = "tt"
   }
 }
 ```
 
-`settings` and `ui_configuration` are HCL objects, encoded to the JSON text the API holds and compared by meaning, not bytes. Numbers keep their exact value: an integer beyond what a 64-bit float holds is written as given. A plugin's settings are set in one place, its base `plugin` block or a unit's. User targets, the publisher allow-list and lowerings are not part of the format: they are written through elephant-environment's API, the allow-list with `eleconf environment publishers`, and a lowering is confirmed when applying.
+`settings` and `ui_configuration` are HCL objects, encoded to the JSON text the API holds and compared by meaning, not bytes. Numbers keep their exact value: an integer beyond what a 64-bit float holds is written as given. A plugin's settings are set in one place, its base `plugin` block or a unit's. User targets and the publisher allow-list are not part of the format: they are written through elephant-environment's API, the allow-list with `eleconf environment publishers`.
+
+A directory in the format of v1.4 and earlier fails to read with a message saying what to change: a `<environment id>.env.hcl` file, a `services` attribute, a `label` in the `environment` block and an `observability_collector` in the `host` block are each refused. See [Moving from v1.4](#moving-from-v14).
 
 HCL is evaluated without variables or functions, and a configuration directory is read without following symlinks, within limits on the number and size of files.
 
 ## The planner library
 
-The `eleconf` package is the planner that both this tool and elephant-environment use. `ReadTree` reads a configuration from an `fs.FS` (`NewGitTreeFS` over a commit's tree, or `os.DirFS`), `NewPlanner` takes the repository clients to read current state with and the source to load schemas from, `WithEnvironments` adds the environments through an interface the service implements, and a `Plan` answers its changes, each with a stable serialised form and the scopes executing it needs, and a digest over them. Executing goes through separate clients that act as the person applying. The package documentation describes the contract.
+The `eleconf` package is the planner that both this tool and elephant-environment use. `ReadTree` reads a configuration from an `fs.FS` (`NewGitTreeFS` over a commit's tree, or `os.DirFS`), `NewPlanner` takes the repository clients to read current state with and the source to load schemas from, `WithEnvironment` adds the deployment's one environment through an interface the service implements, and a `Plan` answers its changes, each with a stable serialised form and the scopes executing it needs, and a digest over them. Executing goes through separate clients that act as the person applying. The package documentation describes the contract.
 
 ## The hub
 
@@ -197,7 +191,7 @@ Each schema is read as the hub's verification contract asks: the version must no
 
 ## Usage
 
-Every command but `diff` and `version` takes `--env` (or `ENV`) to select the environment, and the endpoints come from its configuration: `repository` and `environment` (elephant-environment, `environment.api.<host>` unless configured otherwise), and `hub` once `eleconf hub login` has run. Environments are shared with the other elephant CLI tools; `eleconf configure --well-known` sets up the TT and NTB stage and prod environments, and `eleconf configure list` shows what is configured. `--client-id` and `--client-secret` select client credentials instead of signing in in a browser.
+Every command but `diff` and `version` takes `--env` (or `ENV`) to select the installation, a clitools environment, and the endpoints come from its configuration: `repository` and `environment` (elephant-environment, `environment.api.<host>` unless configured otherwise), and `hub` once `eleconf hub login` has run. Environments are shared with the other elephant CLI tools; `eleconf configure --well-known` sets up the TT and NTB stage and prod environments, and `eleconf configure list` shows what is configured. `--client-id` and `--client-secret` select client credentials instead of signing in in a browser.
 
 eleconf acts as you throughout. The token it sends to elephant-environment carries `env_admin` and the repository's `schema_admin`, `workflow_admin` and `metrics_admin`, since elephant-environment forwards it to the repository to execute the repository's changes; eleconf never holds a credential of the service's. eleconf asks clitools for the token again for every request rather than keeping the one it signed in with, so a token that runs low while you read a plan is renewed before the apply, and the apply starts with at least five minutes left on it; when the cached token has five minutes or less left, the browser opens to sign in again.
 
@@ -229,13 +223,13 @@ eleconf plan -env stage
 
 The installation polls the branch, so a commit pushed a moment ago may not be planned yet; `plan` says when the latest poll saw another head or failed. `eleconf plan --branch <branch>` plans any pushed branch of the source's repository now, to look at before it is merged. Such a plan is never applied.
 
-A plan lists the repository's changes, colour-coded `+`, `~` and `-`, with warnings such as a schema downgrade, and for each environment whether it changes, the diff of its content, and what validation thinks of it.
+A plan lists the repository's changes, colour-coded `+`, `~` and `-`, with warnings such as a schema downgrade, and for the environment whether it changes, whether the change starts a new generation, the diff of its content, and what validation thinks of it. A new generation means the environment's configuration (the core or a plugin's part) changes: every open document restarts on first contact, and active users are moved onto it.
 
 ``` shellsession
 eleconf apply -env stage
 ```
 
-`apply` shows the plan of the head and asks before applying it. A plan that lowers a part or the core asks a second time, for the lowering alone. The installation applies the commit and digest you saw, the repository's changes first, as you; when the head has moved or the plan changed since, `apply` shows the new plan and asks again. An apply that fails part way leaves part of the commit applied: `apply` shows what was made and the plan of what remains, and asks again.
+`apply` shows the plan of the head and asks before applying it. The installation applies the commit and digest you saw, the repository's changes first, as you; when the head has moved or the plan changed since, `apply` shows the new plan and asks again. An apply that fails part way leaves part of the commit applied: `apply` shows what was made and the plan of what remains, and asks again. When the apply writes a revision, `apply` says whether it is current or registering with collab: a revision that starts a new generation is not current until the collab instance has registered it, when elephant-environment is configured with one. `eleconf environment get` shows each revision's generation and its registration.
 
 Example use:
 
@@ -252,7 +246,7 @@ Repository
 + status "print_done" for "tt/print-article"
 - status "nonsense" for "tt/print-article"
 
-Environment tt-stage
+Environment
   unchanged
 
 Do you want to apply these changes? [y/n]: y
@@ -273,27 +267,36 @@ Configuration has been updated
 eleconf generation pending -env stage -dir .
 ```
 
-### Administering environments
+### Administering the environment
 
-`eleconf environment` reads an environment in elephant-environment, writes its revisions directly and keeps its publisher allow-list. Each command takes the environment's id as its argument, besides `--env` for the clitools environment, and asks only for the scope it needs: `get` for `env_read`, `validate` for `env_validate`, `update` and `abandon` for `env_admin`, and `publishers` for `env_trust`. The token must name the installation's organisation, as every caller's must. Every command answers in protojson; `validate` and the refusals exit non-zero, a refusal with its reason.
+`eleconf environment` reads the installation's environment in elephant-environment, writes its revisions directly and keeps its publisher allow-list. A deployment of elephant-environment is one environment, so no command names one: `--env` selects the installation. Each command asks only for the scope it needs: `get` for `env_read`, `validate` for `env_validate`, `update` and `abandon` for `env_admin`, and `publishers` for `env_trust`. The token must name the installation's organisation, as every caller's must. Every command answers in protojson; `validate` and the refusals exit non-zero, a refusal with its reason.
 
-Create an environment from its whole content as protojson, in a file or `-` for standard input. `update` reads the current revision to write over unless `--if-revision` names it, so the same command creates the environment and later changes it; `--lower` allows a revision that lowers a part or the core.
+Write a revision from the environment's whole content as protojson, in a file or `-` for standard input. `update` reads the current revision to write over unless `--if-revision` names it, so the same command writes the first revision and later ones.
 
 ``` shellsession
-eleconf environment update -env stage tt-stage --file tt-stage.json
+eleconf environment update -env stage --file stage.json
 ```
 
-`eleconf environment get <id>` prints the current and pending revision, the publishers and the alerts; `get --content` prints only the current content, in the form `update --file` takes, so `get --content`, edit, `update` is the round trip. `validate <id> --file` validates content without writing it, and `abandon <id> --reason` gives up on the pending revision.
+`eleconf environment get` prints the label, the current and pending revision with each one's generation and registration, the publishers, the alerts and the collab instance's generations; on an installation with no revision yet it answers with no current revision. `get --content` prints only the current content, in the form `update --file` takes, so `get --content`, edit, `update` is the round trip. `validate --file` validates content without writing it, and says whether writing it would start a new generation. `abandon --reason` gives up on the pending revision, one registering with collab.
 
 The allow-list holds the keys whose signed plugins the environment accepts. Add a key with the base64 public key and fingerprint that `hub-cli serve` or `hub-cli publishing-key` print; the fingerprint is optional and checked against the key:
 
 ``` shellsession
-eleconf environment publishers add -env stage tt-stage --key <base64> --label "TT plugins" --fingerprint <fingerprint>
+eleconf environment publishers add -env stage --key <base64> --label "TT plugins" --fingerprint <fingerprint>
 ```
 
-`publishers list <id>` shows the keys and the allow-list's log, and `publishers remove <id> --fingerprint` removes a key at once.
+`publishers list` shows the keys and the allow-list's log, and `publishers remove --fingerprint` removes a key at once.
 
-Once the environment exists, its `<environment id>.env.hcl` file in the config source plans its revisions.
+### Moving from v1.4
+
+v1.5 configures one environment per installation, and the configuration repository holds only what installations share. A repository in the earlier layout fails to read, with a message naming the file and what to change. To move:
+
+1. Move what each `<environment id>.env.hcl` file sets, other than the values in the next step, into an ordinary `.hcl` file: typically the `environment` block's `name` and `language`, the `core` block and the `host` block's `ui_configuration`. Where two environments' files differed, the branches differ instead: keep stage's values on the branch stage follows and production's on production's.
+2. Remove `label` from the `environment` block, the `services` attribute and the `host` block's `observability_collector`. They are each installation's own: the label is elephant-environment's `--environment-label`, and the addresses and the collector are the newsroom client's deployment configuration.
+3. Delete the `.env.hcl` files, commit and push, and check the plan with `eleconf plan`.
+4. Drop the environment id from `eleconf environment` commands: `eleconf environment get -env stage`, not `eleconf environment get -env stage tt-stage`.
+
+`eleconf apply` no longer asks a second time for a lowering, and `eleconf environment update` has no `--lower`: there is no lowering any more. Every plan's digest changes once, since the environment's change no longer carries an id.
 
 ### Moving from applying a working copy
 

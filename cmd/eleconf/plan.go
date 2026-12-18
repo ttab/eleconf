@@ -140,21 +140,12 @@ func runApply(
 			return errors.New("aborted by user")
 		}
 
-		if plan.GetLowers() {
-			printLowerings(plan)
-
-			if !ask("The plan lowers the versions above. Do you want to lower them?") {
-				return errors.New("aborted by user")
-			}
-		}
-
 		println()
 
 		res, err := client.ApplyPlan(ctx, connect.NewRequest(
 			&environmentv1.ApplyPlanRequest{
 				Commit: plan.GetCommit(),
 				Digest: plan.GetDigest(),
-				Lower:  plan.GetLowers(),
 			}))
 		if err == nil {
 			printApply(res.Msg.GetApply())
@@ -298,10 +289,8 @@ func serviceError(action string, err error) error {
 func planChanges(p *environmentv1.Plan) int {
 	n := len(p.GetRepository())
 
-	for _, e := range p.GetEnvironments() {
-		if e.GetChanged() {
-			n++
-		}
+	if p.GetEnvironment().GetChanged() {
+		n++
 	}
 
 	return n
@@ -356,13 +345,8 @@ func printPlan(p *environmentv1.Plan) {
 		println()
 	}
 
-	for _, e := range p.GetEnvironments() {
+	if e := p.GetEnvironment(); e != nil {
 		printEnvironmentPlan(e)
-	}
-
-	if held := p.GetNotHeld(); len(held) > 0 {
-		fmt.Printf("Not held by the installation, so not planned: %s\n\n",
-			strings.Join(held, ", "))
 	}
 
 	if planChanges(p) == 0 {
@@ -372,7 +356,7 @@ func printPlan(p *environmentv1.Plan) {
 }
 
 func printEnvironmentPlan(e *environmentv1.EnvironmentPlan) {
-	_, _ = color.New(color.Bold).Printf("Environment %s\n", e.GetId())
+	_, _ = color.New(color.Bold).Println("Environment")
 
 	if !e.GetChanged() {
 		fmt.Println("  unchanged")
@@ -380,6 +364,12 @@ func printEnvironmentPlan(e *environmentv1.EnvironmentPlan) {
 		info := fmt.Sprintf("new revision over revision %d", e.GetCurrentRevision())
 		if e.GetCurrentRevision() == 0 {
 			info = "first revision"
+		}
+
+		if e.GetValidation().GetNewGeneration() {
+			info += ", starting a new generation"
+		} else {
+			info += ", in the current generation"
 		}
 
 		printChange(e.GetOperation(), info, nil)
@@ -435,30 +425,6 @@ func printDiff(diff string) {
 	}
 }
 
-func printLowerings(p *environmentv1.Plan) {
-	var lines []string
-
-	for _, e := range p.GetEnvironments() {
-		for _, l := range e.GetValidation().GetLowerings() {
-			to := l.GetToVersion()
-			if to == "" {
-				to = "removed"
-			}
-
-			lines = append(lines, fmt.Sprintf("%s: %s %s => %s",
-				e.GetId(), l.GetName(), l.GetFromVersion(), to))
-		}
-	}
-
-	if len(lines) == 0 {
-		lines = append(lines, "the plan lowers a part or the core")
-	}
-
-	println()
-	printWarnings(lines)
-	println()
-}
-
 func printApply(a *environmentv1.Apply) {
 	if a == nil {
 		return
@@ -475,14 +441,13 @@ func printApply(a *environmentv1.Apply) {
 		fmt.Printf("  %s %s\n", c.GetOperation(), firstLine(c.GetDescription()))
 	}
 
-	for _, r := range a.GetRevisions() {
-		pending := ""
+	if r := a.GetRevision(); r != nil {
+		state := "current"
 		if r.GetPending() {
-			pending = ", pending until chrome's server takes it"
+			state = "registering with collab, current once collab has taken it"
 		}
 
-		fmt.Printf("  environment %s revision %d%s\n",
-			r.GetEnvironment(), r.GetRevision(), pending)
+		fmt.Printf("  environment revision %d: %s\n", r.GetRevision(), state)
 	}
 }
 

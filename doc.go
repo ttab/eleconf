@@ -4,9 +4,14 @@
 //
 // A configuration tree holds the repository's configuration (schema sets,
 // document types, statuses, workflows, metrics, meta types and exemplars)
-// and the environments' (plugins with versions and settings, flags, unit
-// targets, services, host settings and the core module) together, so that
-// one commit is planned, and applied, as one change.
+// and the environment's (the core module, plugins with versions and
+// settings, flags, unit targets, the identity and the host's UI
+// configuration) together, so that one commit is planned, and applied, as
+// one change. A deployment of elephant-environment is one environment, and
+// the tree holds only what installations share: stage follows one branch
+// and production another, and what differs between installations (service
+// addresses, the observability collector, the label) is each deployment's
+// configuration, never the tree's.
 //
 // # Reading a tree
 //
@@ -18,27 +23,22 @@
 // DefaultMaxFileSize, DefaultMaxTreeSize and the With* options). HCL is
 // evaluated without variables or functions.
 //
-// The .hcl files at the root are merged. A file named
-// "<environment id>.env.hcl" (EnvironmentFileSuffix) holds the values of
-// that environment only, and may hold only environment blocks; every other
-// file is shared by all the environments the tree plans. A block or
-// attribute set in more than one file that applies to an environment is an
-// error, never a merge, and is found when that environment is planned, so
-// that a mistake in one environment's file never blocks another's. The
-// environments planned are those with a file of their own that the
-// installation holds: a branch may carry every environment's file, and an
-// environment the installation does not hold is reported in Plan.NotHeld,
-// never created (it is created through the API first). The "settings" of a
-// plugin and the host's
+// The .hcl files at the root are merged, and every one is shared. A block
+// or attribute set in more than one file is an error, never a merge. The
+// environment blocks are the content of the deployment's one environment.
+// A tree that still has a "<environment id>.env.hcl" file, a "services"
+// attribute, an environment block's "label" or a host block's
+// "observability_collector", all of an older format, fails to read with a
+// message saying what to change. The "settings" of a plugin and the host's
 // "ui_configuration" are HCL objects, encoded as the JSON text the API
-// holds and compared by meaning. User targets, the publisher allow-list and
-// lowerings are not part of the format.
+// holds and compared by meaning. User targets and the publisher allow-list
+// are not part of the format.
 //
 // # Planning
 //
 // A Planner reads; it never writes. NewPlanner takes the repository Clients
 // it reads current state with, and the SchemaSetSource schemas are loaded
-// from. WithEnvironments adds the environment half through the
+// from. WithEnvironment adds the environment half through the
 // Environments interface, which elephant-environment implements over its
 // own store, so that the current content, normalisation and validation
 // are the service's and this package imports none of its internals.
@@ -58,12 +58,17 @@
 // fails to read, with a message saying what to change.
 //
 // A plan that fails over the lockfile wraps ErrLockMismatch, and one whose
-// tree does not make an environment's content ErrInvalidEnvironment, so
+// tree does not make the environment's content ErrInvalidEnvironment, so
 // that a caller can say why with errors.Is.
 //
-// Planner.Plan answers a Plan: the repository's changes, and for each
+// Planner.Plan answers a Plan: the repository's changes, and for the
 // environment an EnvironmentPlan with its EnvironmentChange (nil when
-// nothing changes) and validation's answer. Validation is asked with the
+// nothing changes) and validation's answer. An environment with no
+// revision yet plans its first, so the first apply on an empty deployment
+// writes revision 1. A tree with no environment blocks plans no
+// environment. Validation's answer says whether the write starts a new
+// generation (EnvironmentChange.NewGeneration), which restarts every open
+// document on first contact. Validation is asked with the
 // schema set the plan would leave active (EnvironmentValidation.Schemas),
 // so that a plan that bumps schemas and adds a plugin needing them is
 // checked against the new set. The current user targets are carried into
@@ -74,18 +79,16 @@
 //
 // Every ConfigurationChange has a stable serialised form (MarshalChange)
 // and says which scopes executing it needs (Scopes). Plan.Changes is the
-// execution order: the repository first, then the environments by id.
+// execution order: the repository first, then the environment.
 // Plan.Digest is a hash over the changes' serialised forms in that order.
 // It covers only what the tree says the changes write: an environment
-// change's carried-over user targets, its if_revision and its lower flag
-// are outside it, so a plan recomputed after a user target changed has the
+// change's carried-over user targets and its if_revision are outside it, so a plan recomputed after a user target changed has the
 // same digest. Planning is deterministic: the same tree against the same
 // state answers the same changes in the same order.
 //
 // An applier recomputes the plan, compares its digest with the one the
 // person approved, checks Plan.Scopes against the person's token,
-// Plan.Valid, each EnvironmentChange's Pending and Lowers, and only then
-// executes.
+// Plan.Valid and the EnvironmentChange's Pending, and only then executes.
 //
 // # Executing
 //
@@ -93,8 +96,7 @@
 // Executor: repository clients and an EnvironmentWriter that act as the
 // person applying the plan, with their token, never a service's own
 // credential. An EnvironmentChange sends UpdateEnvironment with the
-// revision it was planned over and the carried-over user targets; set
-// EnvironmentChange.Lower when the person confirmed a lowering. The writer
+// revision it was planned over and the carried-over user targets. The writer
 // sees every request and response, which is where an applier records the
 // revisions a plan made. ConnectEnvironmentWriter writes through the
 // Connect API, for a client.

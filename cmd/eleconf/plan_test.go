@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -99,14 +102,13 @@ func testRefusal(code connect.Code, reason string, meta ...string) error {
 	return err
 }
 
-func headPlan(commit, digest string, lowers bool) *environmentv1.Plan {
+func headPlan(commit, digest string) *environmentv1.Plan {
 	return &environmentv1.Plan{
 		Branch: "develop",
 		Commit: commit,
 		Digest: digest,
 		Head:   true,
 		Valid:  true,
-		Lowers: lowers,
 		Repository: []*environmentv1.RepositoryChange{{
 			Kind:        "status",
 			Operation:   "+",
@@ -135,7 +137,7 @@ func answers(t *testing.T, replies ...bool) (func(string) bool, *int) {
 }
 
 func TestRunApply_Applies(t *testing.T) {
-	f := &fakeSource{stored: headPlan("c1", "sha256:a", false)}
+	f := &fakeSource{stored: headPlan("c1", "sha256:a")}
 	ask, asked := answers(t, true)
 
 	err := runApply(t.Context(), f, ask)
@@ -149,13 +151,13 @@ func TestRunApply_Applies(t *testing.T) {
 	}
 
 	a := f.applies[0]
-	if a.GetCommit() != "c1" || a.GetDigest() != "sha256:a" || a.GetLower() {
+	if a.GetCommit() != "c1" || a.GetDigest() != "sha256:a" {
 		t.Errorf("unexpected apply request %v", a)
 	}
 }
 
 func TestRunApply_Declined(t *testing.T) {
-	f := &fakeSource{stored: headPlan("c1", "sha256:a", false)}
+	f := &fakeSource{stored: headPlan("c1", "sha256:a")}
 	ask, _ := answers(t, false)
 
 	err := runApply(t.Context(), f, ask)
@@ -169,9 +171,9 @@ func TestRunApply_Declined(t *testing.T) {
 }
 
 func TestRunApply_NothingToApply(t *testing.T) {
-	p := headPlan("c1", "sha256:a", false)
+	p := headPlan("c1", "sha256:a")
 	p.Repository = nil
-	p.Environments = []*environmentv1.EnvironmentPlan{{Id: "tt-stage"}}
+	p.Environment = &environmentv1.EnvironmentPlan{CurrentRevision: 3}
 
 	f := &fakeSource{stored: p}
 	ask, _ := answers(t)
@@ -186,43 +188,107 @@ func TestRunApply_NothingToApply(t *testing.T) {
 	}
 }
 
-func TestRunApply_Lowering(t *testing.T) {
-	t.Run("confirmed", func(t *testing.T) {
-		f := &fakeSource{stored: headPlan("c1", "sha256:a", true)}
-		ask, asked := answers(t, true, true)
+func TestRunApply_FirstRevision(t *testing.T) {
+	p := headPlan("c1", "sha256:a")
+	p.Environment = &environmentv1.EnvironmentPlan{
+		Changed:    true,
+		Operation:  "+",
+		Validation: &environmentv1.ValidateEnvironmentResponse{Valid: true, NewGeneration: true},
+	}
 
-		err := runApply(t.Context(), f, ask)
-		if err != nil {
-			t.Fatalf("apply: %v", err)
-		}
+	f := &fakeSource{stored: p}
+	ask, asked := answers(t, true)
 
-		if *asked != 2 {
-			t.Errorf("expected a separate question for the lowering, got %d questions",
-				*asked)
-		}
+	err := runApply(t.Context(), f, ask)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
 
-		if len(f.applies) != 1 || !f.applies[0].GetLower() {
-			t.Fatalf("expected one apply with lower set, got %v", f.applies)
-		}
-	})
+	if *asked != 1 || len(f.applies) != 1 {
+		t.Fatalf("expected one question and one apply, got %d and %d",
+			*asked, len(f.applies))
+	}
+}
 
-	t.Run("declined", func(t *testing.T) {
-		f := &fakeSource{stored: headPlan("c1", "sha256:a", true)}
-		ask, _ := answers(t, true, false)
+func TestPrintPlan_ShowsTheGeneration(t *testing.T) {
+	p := headPlan("c1", "sha256:a")
+	p.Environment = &environmentv1.EnvironmentPlan{
+		Changed:         true,
+		Operation:       "~",
+		CurrentRevision: 4,
+		Validation: &environmentv1.ValidateEnvironmentResponse{
+			Valid: true, NewGeneration: true,
+		},
+	}
 
-		err := runApply(t.Context(), f, ask)
-		if err == nil {
-			t.Fatal("expected a declined lowering to fail")
-		}
+	out := captureStdout(t, func() { printPlan(p) })
 
-		if len(f.applies) != 0 {
-			t.Error("a declined lowering was applied")
-		}
-	})
+	if !strings.Contains(out, "new revision over revision 4, starting a new generation") {
+		t.Errorf("the plan does not say it starts a new generation:\n%s", out)
+	}
+
+	p.Environment.Validation.NewGeneration = false
+
+	out = captureStdout(t, func() { printPlan(p) })
+
+	if !strings.Contains(out, "new revision over revision 4, in the current generation") {
+		t.Errorf("the plan does not say it keeps the generation:\n%s", out)
+	}
+}
+
+func TestPrintApply_ShowsTheRegistration(t *testing.T) {
+	a := &environmentv1.Apply{
+		Id:       3,
+		State:    environmentv1.ApplyState_APPLY_STATE_SUCCEEDED,
+		Revision: &environmentv1.AppliedRevision{Revision: 1, Pending: true},
+	}
+
+	out := captureStdout(t, func() { printApply(a) })
+
+	if !strings.Contains(out, "environment revision 1: registering with collab") {
+		t.Errorf("the apply does not say the revision is registering:\n%s", out)
+	}
+
+	a.Revision.Pending = false
+
+	out = captureStdout(t, func() { printApply(a) })
+
+	if !strings.Contains(out, "environment revision 1: current") {
+		t.Errorf("the apply does not say the revision is current:\n%s", out)
+	}
+}
+
+// captureStdout answers what fn writes to standard output through fmt.
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	orig := os.Stdout
+	os.Stdout = w
+
+	defer func() { os.Stdout = orig }()
+
+	done := make(chan []byte)
+
+	go func() {
+		data, _ := io.ReadAll(r)
+		done <- data
+	}()
+
+	fn()
+
+	_ = w.Close()
+	os.Stdout = orig
+
+	return string(<-done)
 }
 
 func TestRunApply_PlanChanged(t *testing.T) {
-	newer := headPlan("c1", "sha256:b", false)
+	newer := headPlan("c1", "sha256:b")
 
 	changed := connect.NewError(connect.CodeFailedPrecondition,
 		errors.New("the plan has changed"))
@@ -235,7 +301,7 @@ func TestRunApply_PlanChanged(t *testing.T) {
 	changed.AddDetail(detail)
 
 	f := &fakeSource{
-		stored: headPlan("c1", "sha256:a", false),
+		stored: headPlan("c1", "sha256:a"),
 		outcomes: []error{
 			rpc.WithMeta(rpc.WithMeta(changed, metaReason, reasonPlanChanged),
 				"digest", "sha256:b"),
@@ -260,8 +326,8 @@ func TestRunApply_PlanChanged(t *testing.T) {
 
 func TestRunApply_NotHead(t *testing.T) {
 	f := &fakeSource{
-		stored: headPlan("c1", "sha256:a", false),
-		head:   []*environmentv1.Plan{headPlan("c2", "sha256:c", false)},
+		stored: headPlan("c1", "sha256:a"),
+		head:   []*environmentv1.Plan{headPlan("c2", "sha256:c")},
 		outcomes: []error{
 			testRefusal(connect.CodeFailedPrecondition, reasonNotHead,
 				"head", "c2"),
@@ -282,8 +348,8 @@ func TestRunApply_NotHead(t *testing.T) {
 
 func TestRunApply_Partial(t *testing.T) {
 	f := &fakeSource{
-		stored: headPlan("c1", "sha256:a", false),
-		head:   []*environmentv1.Plan{headPlan("c1", "sha256:rest", false)},
+		stored: headPlan("c1", "sha256:a"),
+		head:   []*environmentv1.Plan{headPlan("c1", "sha256:rest")},
 		outcomes: []error{
 			testRefusal(connect.CodeAborted, reasonApplyPartial,
 				metaApply, "7"),
@@ -319,7 +385,7 @@ func TestRunApply_Partial(t *testing.T) {
 
 func TestRunApply_Refused(t *testing.T) {
 	f := &fakeSource{
-		stored: headPlan("c1", "sha256:a", false),
+		stored: headPlan("c1", "sha256:a"),
 		outcomes: []error{
 			testRefusal(connect.CodePermissionDenied, "missing_scopes",
 				metaMissingScopes, "schema_admin"),
@@ -339,7 +405,7 @@ func TestRunApply_Refused(t *testing.T) {
 
 func TestRunApply_NotPlannedYet(t *testing.T) {
 	f := &fakeSource{
-		head: []*environmentv1.Plan{headPlan("c1", "sha256:a", false)},
+		head: []*environmentv1.Plan{headPlan("c1", "sha256:a")},
 	}
 	ask, _ := answers(t, true)
 
@@ -355,7 +421,7 @@ func TestRunApply_NotPlannedYet(t *testing.T) {
 }
 
 func TestRunApply_InvalidPlan(t *testing.T) {
-	p := headPlan("c1", "sha256:a", false)
+	p := headPlan("c1", "sha256:a")
 	p.Valid = false
 
 	f := &fakeSource{stored: p}

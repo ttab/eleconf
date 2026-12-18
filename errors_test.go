@@ -62,24 +62,22 @@ func TestLockfileRefusalsAreLockMismatches(t *testing.T) {
 func TestPlanRefusesAnEnvironmentTheTreeCannotMake(t *testing.T) {
 	dir := writePlanTree(t, `{}`)
 
-	// flags are set in stage.env.hcl too.
-	writeHCL(t, dir, "shared.hcl", `flags = { "x" = true }`)
+	// Settings must be an object.
+	writeHCL(t, dir, "shared.hcl", `plugin "se.b" { settings = "text" }`)
 
 	tree, err := eleconf.ReadTree(os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	envs := &fakeEnvironments{states: map[string]*eleconf.EnvironmentState{
-		"stage": stageState(7, "user-1"),
-	}}
+	envs := &fakeEnvironments{state: stageState(7, "user-1")}
 
 	_, err = eleconf.NewPlanner(&eleconf.StaticClients{
 		Schemas:   fakeSchemas{},
 		Workflows: fakeWorkflows{},
 		Metrics:   fakeMetrics{},
-	}, fakeSources, eleconf.WithEnvironments(envs)).Plan(t.Context(), tree)
+	}, fakeSources, eleconf.WithEnvironment(envs)).Plan(t.Context(), tree)
 	if !errors.Is(err, eleconf.ErrInvalidEnvironment) {
-		t.Errorf("an environment set twice: %v", err)
+		t.Errorf("settings that are not an object: %v", err)
 	}
 }
