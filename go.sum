@@ -163,8 +163,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/ttab/clitools v1.1.2 h1:lTg61f3TohXu6TQPF6car7cb+m1kjd6tD2xFyQ0po5Y=
 github.com/ttab/clitools v1.1.2/go.mod h1:MBmdicpbZKTTbwa3YjAkhiWBFAI6yInYw1F8LpJIMKA=
-github.com/ttab/elephant-api v0.35.3 h1:cpzkC91Q9f5r08gYw53LB12n0TLKNhKFf7Y5w8oIPME=
-github.com/ttab/elephant-api v0.35.3/go.mod h1:/Bq4wxw28/6zLeHeUlZ3/paLqtYbJ+9g3H2vzlXaNrg=
+github.com/ttab/elephant-api v0.36.0-pre3 h1:UtydZnD9qrCCRTGlfjHam1gtLHQgY/GUo3ZbmCeOdRw=
+github.com/ttab/elephant-api v0.36.0-pre3/go.mod h1:/Bq4wxw28/6zLeHeUlZ3/paLqtYbJ+9g3H2vzlXaNrg=
 github.com/ttab/elephant-public-api v0.5.1 h1:I7bD9f4lh/jUQsDgtjT1gIGbP7jakvgzfP1DsRaSxZo=
 github.com/ttab/elephant-public-api v0.5.1/go.mod h1:OJeufLnHohZbP/bGCh1VGnZGN15lVE/vpVg4iejg8lc=
 github.com/ttab/elephantine v0.34.1 h1:iuwyG8s0zD2p+ohOWZwUeUNK7KVlLg61C50UcU48OmA=

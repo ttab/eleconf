@@ -11,7 +11,7 @@ require (
 	github.com/hashicorp/hcl/v2 v2.26.0
 	github.com/pmezard/go-difflib v1.0.0
 	github.com/ttab/clitools v1.1.2
-	github.com/ttab/elephant-api v0.35.3
+	github.com/ttab/elephant-api v0.36.0-pre3
 	github.com/ttab/elephant-public-api v0.5.1
 	github.com/ttab/elephantine v0.34.1
 	github.com/ttab/newsdoc v1.1.1
